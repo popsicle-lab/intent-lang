@@ -26,6 +26,10 @@ pub enum ExampleStatus {
     Consistent,
     /// The example contradicts a specific clause — formalization drift.
     Violates { clause_id: String, clause: String },
+    /// The example changes a field outside the intent's frame
+    /// (`modifies`, or the fields its ensures prime). Attributed to
+    /// `<Intent>/frame`, the ID acceptance reports use for frame checks.
+    ViolatesFrame { clause_id: String, field: String },
     /// Individually fine, but the example + full clause set is unsat.
     Inconsistent,
     /// Z3 could not decide.
@@ -76,11 +80,15 @@ fn check_one(
 ) -> ExampleResult {
     // Base constraints: given + expect equalities + frame equalities (D2 —
     // post-state fields the example doesn't mention follow frame semantics).
-    let mut base: Vec<Spanned<Expr>> = Vec::new();
-    for b in ex.given.iter().chain(ex.expect.iter()) {
-        base.push(binding_eq(b));
-    }
-    base.extend(frame_equalities_for(prog, intent));
+    let bindings: Vec<Spanned<Expr>> = ex
+        .given
+        .iter()
+        .chain(ex.expect.iter())
+        .map(binding_eq)
+        .collect();
+    let frame = frame_equalities_for(prog, intent);
+    let mut base = bindings.clone();
+    base.extend(frame.iter().cloned());
 
     let declarations: Vec<SmtDecl> = intent
         .params
@@ -96,6 +104,50 @@ fn check_one(
         safety_rules: Vec::new(),
         unsupported: None,
     };
+
+    let result = |status| ExampleResult {
+        intent: ex.intent.clone(),
+        title: ex.title.clone(),
+        status,
+    };
+    let undecided = |o: SatOutcome| match o {
+        SatOutcome::Unknown { reason } => Some(ExampleStatus::Unknown { reason }),
+        SatOutcome::Error { message } => Some(ExampleStatus::Unknown { reason: message }),
+        _ => None,
+    };
+
+    // The bindings and the frame are checked before any clause: when they
+    // already contradict each other, the first clause checked would take
+    // the blame for a field the example was never allowed to change.
+    match solve_constraints(&vc_shell, prog, &bindings) {
+        SatOutcome::Unsat => return result(ExampleStatus::Inconsistent),
+        o @ (SatOutcome::Unknown { .. } | SatOutcome::Error { .. }) => {
+            return result(undecided(o).unwrap())
+        }
+        SatOutcome::Sat { .. } => {}
+    }
+    match solve_constraints(&vc_shell, prog, &base) {
+        SatOutcome::Sat { .. } => {}
+        SatOutcome::Unsat => {
+            let field = frame
+                .iter()
+                .find(|eq| {
+                    let mut one = bindings.clone();
+                    one.push((*eq).clone());
+                    matches!(solve_constraints(&vc_shell, prog, &one), SatOutcome::Unsat)
+                })
+                .map(|eq| match &eq.node {
+                    Expr::BinOp(l, BinOp::Eq, _) => expr_to_text(l).trim_end_matches('\'').to_string(),
+                    _ => expr_to_text(eq),
+                })
+                .unwrap_or_else(|| "(several fields together)".to_string());
+            return result(ExampleStatus::ViolatesFrame {
+                clause_id: format!("{}/frame", intent.name),
+                field,
+            });
+        }
+        o => return result(undecided(o).unwrap()),
+    }
 
     // Per-clause check: pinpoint which clause the example contradicts.
     let intent_clauses: Vec<&ClauseInfo> =

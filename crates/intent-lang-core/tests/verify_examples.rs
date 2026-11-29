@@ -536,3 +536,30 @@ intent Withdraw(acc: Account, amount: Int) {
         "guarded Withdraw should verify"
     );
 }
+
+/// R7: an example that changes a field outside `modifies` contradicts the
+/// frame, not whichever clause happens to be checked first.
+#[test]
+fn frame_violation_is_attributed_to_the_frame() {
+    let source = r#"
+type Product { productId: Int  orgId: Int  rev: Int }
+intent Bump(p: Product, callerOrg: Int) {
+  modifies p.rev
+  require same_org: callerOrg == p.orgId else reject
+  ensure bumped: p.rev' == p.rev + 1
+}
+example Bump "frame 外字段被改" {
+  given:  { p.productId: 1, p.orgId: 7, p.rev: 3, callerOrg: 7 }
+  expect: { p.productId': 2 }
+}
+"#;
+    let prog = parse(source).expect("parse");
+    let results = check_examples(&prog);
+    match &results[0].status {
+        ExampleStatus::ViolatesFrame { clause_id, field } => {
+            assert_eq!(clause_id, "Bump/frame");
+            assert_eq!(field, "p.productId");
+        }
+        other => panic!("expected a frame violation, got {other:?}"),
+    }
+}

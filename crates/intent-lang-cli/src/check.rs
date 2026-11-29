@@ -302,6 +302,12 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
                 "failed",
                 Some(format!("V0021: example contradicts {clause_id}: {clause}")),
             ),
+            ExampleStatus::ViolatesFrame { clause_id, field } => (
+                "failed",
+                Some(format!(
+                    "V0021: example contradicts {clause_id}: `{field}` changes but is outside the intent's frame (not in `modifies`)"
+                )),
+            ),
             ExampleStatus::Inconsistent => (
                 "failed",
                 Some("V0021: example inconsistent with full clause set".to_string()),

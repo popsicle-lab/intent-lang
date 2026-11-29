@@ -709,6 +709,57 @@
 
 ---
 
+## `intent.binding_check`
+
+**来源**：`intent --format json accept check <文件> [--binding <toml>] [--strict]`
+
+**用途**：不生成、不执行，只核对绑定文件与需求是否还对得上。需求改名或拆分后，旧名字会在绑定里变成死条目，新名字的 intent 因为没有操作绑定而变成人工项；两头都不报错，验收覆盖就悄悄缩水。`accept gen` / `accept run` 在生成前也跑这项检查，有错误时退出码 2。
+
+```json
+{
+  "kind": "intent.binding_check",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "eca5e76"
+  },
+  "file": "examples/acceptance/transfer.intent",
+  "binding": "crates/intent-lang-cli/tests/fixtures/protocol/transfer-dead.bind.toml",
+  "strict": true,
+  "findings": [
+    {
+      "level": "error",
+      "code": "B0001",
+      "entry": "ops.NoSuchIntent",
+      "message": "no intent `NoSuchIntent` in the requirements"
+    }
+  ],
+  "summary": {
+    "ops_bound": 1,
+    "manual": 1,
+    "unbound_intents": [],
+    "dead_entries": 2,
+    "errors": 3,
+    "warnings": 0
+  },
+  "ok": false
+}
+```
+
+| 代码 | 级别 | 含义 |
+|---|---|---|
+| `B0001` | 错误 | `ops.X`：需求里没有 intent `X` |
+| `B0002` | 错误 | `types.T`：需求里没有类型 `T`（被导入的类型也算） |
+| `B0003` | 错误 | 模板占位符不是该类型的字段 / 该 intent 的参数；`read` 里只能用 `{self}` |
+| `B0004` | 错误 | `state."T.f"`：没有类型 `T`，或 `T` 没有字段 `f` |
+| `B0005` | 警告；`--strict` 下错误 | `@tobe` 或无标注的 intent 既没有 `ops` 也没有 `manual` 条目 |
+| `B0006` | 错误 | `manual.X`：没有 intent `X`，或 `X` 同时有 `ops` 条目 |
+
+故意留给人工验收的 intent 写成 `[manual.X] reason = "…"`。`summary.dead_entries` 是指向不存在名字的条目数，`summary.unbound_intents` 是验收覆盖的缺口。退出码：`ok` 为 `true` 时 0，否则 1；绑定文件读不了或 TOML 非法时 2。
+
+---
+
 ## `intent.error`
 
 **来源**：`--format json` 下，除 `check` 以外的命令在加载、解析或解析导入失败时输出到 stdout（`check` 把这类失败写进 `intent.check_report` 的文件诊断）。
@@ -748,5 +799,6 @@
 | `symbols` | 生成成功 | 根文件无法加载 | — |
 | `parse` | 解析成功 | 解析失败 | — |
 | `coverage`、`diff`、`impact`、`testspec`、`explain`、`trace` | 生成成功 | 文件无法加载、导入有错、名字不存在 | — |
-| `accept gen` | 生成成功 | 文件无法加载 | 类型检查或绑定错误 |
+| `accept check` | 绑定与需求一致 | 有错误级发现 | 绑定文件读不了 |
+| `accept gen` | 生成成功 | 文件无法加载 | 类型检查错误、绑定非法或 `accept check` 有错误 |
 | `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误 |

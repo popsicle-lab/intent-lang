@@ -181,3 +181,46 @@ fn seeded_bug_is_attributed_to_debit_clause() {
     assert_eq!(credit.status, "blocked");
     assert_eq!(report.gate.verdict, "fail");
 }
+
+/// R11: dead binding entries and unbound intents are found statically.
+#[test]
+fn binding_check_finds_dead_entries_and_unbound_intents() {
+    use intent_lang_accept::check::check_binding;
+    let (prog, mut binding) = load_demo();
+    assert!(check_binding(&prog, &binding, true).ok, "the demo binding is clean");
+
+    let extra: intent_lang_accept::binding::Binding = toml::from_str(
+        r#"
+        [meta]
+        intent_file = "x"
+        adapter = "python-pytest"
+        target = "x"
+        [state."Account.nope"]
+        read = "{self}.nope"
+        [ops.NoSuchIntent]
+        call = "bank_demo.nothing()"
+        [types.Ghost]
+        construct = "bank_demo.Ghost()"
+        "#,
+    )
+    .unwrap();
+    binding.state.extend(extra.state);
+    binding.ops.extend(extra.ops);
+    binding.types.extend(extra.types);
+    let r = check_binding(&prog, &binding, false);
+    let codes: Vec<&str> = r.findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes, vec!["B0001", "B0002", "B0004"], "{:#?}", r.findings);
+    assert_eq!(r.summary.dead_entries, 3);
+
+    // Renaming the intent in the requirements without touching the binding.
+    let (prog, binding) = load_demo();
+    let src = std::fs::read_to_string(demo_dir().join("transfer.intent"))
+        .unwrap()
+        .replace("TransferSafe", "TransferChecked");
+    let renamed = intent_lang_syntax::parse(&src).unwrap();
+    let _ = prog;
+    let r = check_binding(&renamed, &binding, true);
+    let codes: Vec<&str> = r.findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes, vec!["B0001", "B0005"], "{:#?}", r.findings);
+    assert!(!r.ok);
+}

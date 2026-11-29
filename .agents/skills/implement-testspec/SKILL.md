@@ -25,6 +25,7 @@ description: 从 .intent 的 testspec 出发落地可执行验收：起草 .inte
 Task Progress:
 - [ ] 1. 读 testspec，弄清要验收哪些场景
 - [ ] 2. 读被测代码，起草 binding（人工确认后固化）
+- [ ] 2b. intent accept check --strict —— 绑定与需求逐条对得上
 - [ ] 3. intent accept gen —— 检查生成的 pytest 合理
 - [ ] 4. intent accept run —— 解读 acceptance_report
 - [ ] 5. 处理 manual-pending 项（手写测试或向用户要签署）
@@ -65,7 +66,31 @@ error_type = "bank_demo.TransferError"
 
 约束：声明式、无控制流——binding 是数据不是程序。ensure 引用的每个状态路径
 都要有 `state.*` 条目，否则该子句降级为人工项。
+故意不做机器验收的 intent 显式登记，写明原因：
+
+```toml
+[manual.ExportLedger]
+reason = "依赖外部对账系统，没有可调用的接口"
+```
+
 **草稿必须给用户过目确认后再进入下一步**（binding 是进 git 的受审查工件）。
+
+**2b. 静态核对**
+
+```bash
+intent --format json accept check <file>.intent --strict
+```
+
+不生成、不执行，秒级完成。逐条处理 `findings`：
+
+| code | 含义 | 动作 |
+|------|------|------|
+| `B0001`/`B0002`/`B0004` | 条目指向需求里不存在的 intent / 类型 / 字段（多半是需求改了名） | 按需求里的新名字改条目，或删掉 |
+| `B0003` | 模板占位符不是字段 / 参数 | 改模板 |
+| `B0005` | intent 既没有 `ops` 也没有 `manual` | 补 `ops`；确实做不了机器验收的写 `manual` 并给原因 |
+| `B0006` | `manual` 条目无效或与 `ops` 重复 | 二选一 |
+
+`ok` 为 `true` 再进入下一步。需求文件改动之后，先跑这一步再跑验收。
 
 **3. 生成并抽查**
 
@@ -74,8 +99,8 @@ intent accept gen <file>.intent          # 默认输出到 intent-accept/
 ```
 
 抽查 `intent-accept/test_acceptance.py`：断言消息应内嵌 `clause <ID>`；
-example 块应成为 happy-path 用例。生成失败（退出码 2）通常是 binding 引用
-了不存在的 type/op，按报错修 binding。
+example 块应成为 happy-path 用例。生成失败（退出码 2）时先看第 2b 步的
+发现：`accept gen` 生成前也会跑同样的核对。
 
 **4. 执行与解读**
 

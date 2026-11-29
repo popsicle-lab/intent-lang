@@ -24,6 +24,16 @@ pub struct Binding {
     /// Intent name → operation binding.
     #[serde(default)]
     pub ops: BTreeMap<String, OpBinding>,
+    /// Intents deliberately left to manual acceptance, with the reason.
+    /// An intent with neither an `ops` entry nor a `manual` entry is a
+    /// coverage gap (`intent accept check`, B0005).
+    #[serde(default)]
+    pub manual: BTreeMap<String, ManualBinding>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ManualBinding {
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

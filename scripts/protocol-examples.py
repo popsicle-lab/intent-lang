@@ -25,6 +25,7 @@ COMMANDS = {
     "intent.explanation": ["explain", "examples/requirements/billing.intent", "Transfer"],
     "intent.trace_report": ["trace", "examples/plc4x/plc4x.intent"],
     "intent.error": ["testspec", f"{F}/broken.intent"],
+    "intent.binding_check": ["accept", "check", ACC, "--binding", f"{F}/transfer-dead.bind.toml", "--strict"],
 }
 
 

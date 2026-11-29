@@ -666,7 +666,14 @@ pub fn verify_vc(vc: &VerificationCondition, prog: &Program) -> VerifyResult {
             // not survive the parser we cannot claim the intent is even
             // satisfiable, let alone verified.
             SatOutcome::Error { message } => return VerifyResult::Error { message },
-            SatOutcome::Sat { .. } | SatOutcome::Unknown { .. } => {}
+            // Without a model there is no evidence the clauses can hold at
+            // all, so the green result may be vacuous — do not claim it.
+            SatOutcome::Unknown { reason } => {
+                return VerifyResult::Unknown {
+                    reason: format!("vacuity check undecided: {reason}"),
+                }
+            }
+            SatOutcome::Sat { .. } => {}
         }
     }
 

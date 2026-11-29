@@ -110,6 +110,9 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
         "intent.explanation" => intent(&["explain", "examples/requirements/billing.intent", "Transfer"]),
         "intent.trace_report" => intent(&["trace", "examples/plc4x/plc4x.intent"]),
         "intent.error" => intent(&["testspec", &format!("{F}/broken.intent")]),
+        "intent.binding_check" => intent(&[
+            "accept", "check", ACC, "--binding", &format!("{F}/transfer-dead.bind.toml"), "--strict",
+        ]),
         "intent.acceptance_manifest" => {
             Command::new(env!("CARGO_BIN_EXE_intent"))
                 .current_dir(root())
@@ -138,7 +141,7 @@ fn documented_artifacts_match_real_output() {
     let scratch = std::env::temp_dir().join(format!("intent-protocol-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let docs = documented();
-    assert!(docs.len() >= 11, "expected every artifact to be documented, found {}", docs.len());
+    assert!(docs.len() >= 12, "expected every artifact to be documented, found {}", docs.len());
     let mut failures = Vec::new();
     for (kind, example) in &docs {
         assert_eq!(example["kind"], Value::String(kind.clone()), "example under `{kind}` has another kind");

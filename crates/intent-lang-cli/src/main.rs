@@ -100,6 +100,17 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum AcceptCommands {
+    /// Validate a binding against the requirements without generating or
+    /// running anything: dead entries, unknown placeholders, unbound intents
+    Check {
+        file: PathBuf,
+        /// Binding file (defaults to <file>.bind.toml)
+        #[arg(long)]
+        binding: Option<PathBuf>,
+        /// Intents with neither an `ops` nor a `manual` entry are errors
+        #[arg(long)]
+        strict: bool,
+    },
     /// Generate pytest file + manifest from .intent + binding (deterministic)
     Gen {
         file: PathBuf,
@@ -247,6 +258,11 @@ fn main() {
         Commands::Explain { file, target } => cmd_explain(&file, &target, cli.format),
         Commands::Trace { file, facts } => cmd_trace(&file, facts, cli.format),
         Commands::Accept { command } => match command {
+            AcceptCommands::Check {
+                file,
+                binding,
+                strict,
+            } => cmd_accept_check(&file, binding, strict, cli.format),
             AcceptCommands::Gen { file, binding, out } => cmd_accept_gen(&file, binding, &out),
             AcceptCommands::Run {
                 file,
@@ -700,6 +716,18 @@ fn accept_generate(
             process::exit(2);
         }
     };
+    let check = intent_lang_accept::check::check_binding(&prog, &binding, false);
+    for f in &check.findings {
+        let icon = if f.level == "error" { "❌".red() } else { "⚠️".yellow() };
+        eprintln!("  {icon} {}[{}] {}: {}", f.level, f.code, f.entry, f.message);
+    }
+    if !check.ok {
+        eprintln!(
+            "\n  {} the binding does not match the requirements (see `intent accept check`)",
+            "error:".red().bold()
+        );
+        process::exit(2);
+    }
 
     let source_dir = file
         .canonicalize()
@@ -728,6 +756,48 @@ fn accept_generate(
     .expect("write manifest");
 
     (gen.manifest, test_path)
+}
+
+fn cmd_accept_check(file: &PathBuf, binding: Option<PathBuf>, strict: bool, fmt: OutputFormat) {
+    let binding_path = binding.unwrap_or_else(|| default_binding_path(file));
+    let prog = parse_or_die(file);
+    let binding = match intent_lang_accept::binding::load_binding(&binding_path) {
+        Ok(b) => b,
+        Err(e) => {
+            if matches!(fmt, OutputFormat::Json) {
+                fail(&binding_path, "BINDING", e.to_string(), 1, 1);
+            }
+            eprintln!("  {} {e}", "❌".red());
+            process::exit(2);
+        }
+    };
+    let report = intent_lang_accept::check::check_binding(&prog, &binding, strict);
+    match fmt {
+        OutputFormat::Json => println!(
+            "{}",
+            artifact(
+                "intent.binding_check",
+                serde_json::json!({ "file": display(file), "binding": display(&binding_path), "strict": strict }),
+                &report,
+            )
+        ),
+        OutputFormat::Text => {
+            println!("\n  {} {} ↔ {}\n", "Binding check".bold(), file.display(), binding_path.display().to_string().cyan());
+            for f in &report.findings {
+                let icon = if f.level == "error" { "❌".red() } else { "⚠️".yellow() };
+                println!("  {icon} {}[{}] {}: {}", f.level, f.code, f.entry.bold(), f.message);
+            }
+            let s = &report.summary;
+            println!(
+                "\n  {} {} op(s) bound, {} manual, {} unbound intent(s), {} dead entr(ies); {} error(s), {} warning(s)\n",
+                if report.ok { "✅".green() } else { "❌".red() },
+                s.ops_bound, s.manual, s.unbound_intents.len(), s.dead_entries, s.errors, s.warnings
+            );
+        }
+    }
+    if !report.ok {
+        process::exit(1);
+    }
 }
 
 fn cmd_accept_gen(file: &PathBuf, binding: Option<PathBuf>, out: &PathBuf) {

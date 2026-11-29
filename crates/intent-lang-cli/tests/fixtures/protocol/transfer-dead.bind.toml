@@ -1,0 +1,32 @@
+# 夹具：带死条目的 binding（协议示例用）
+
+[meta]
+intent_file = "../../../../../examples/acceptance/transfer.intent"
+adapter = "python-pytest"
+target = "bank_demo"
+
+[types.Account]
+construct = "bank_demo.Account(owner={owner}, balance={balance}, active={active})"
+
+[state."Account.balance"]
+read = "{self}.balance"
+
+[state."Account.active"]
+read = "{self}.active"
+
+[state."Account.owner"]
+read = "{self}.owner"
+
+[ops.TransferSafe]
+call = "bank_demo.transfer({sender}, {receiver}, {amount})"
+reject_signal = "raises"
+error_type = "bank_demo.TransferError"
+
+[state."Account.nope"]
+read = "{self}.nope"
+
+[ops.NoSuchIntent]
+call = "bank_demo.nothing({who})"
+
+[manual.TransferSafe]
+reason = "演示：与 ops 同时出现"
