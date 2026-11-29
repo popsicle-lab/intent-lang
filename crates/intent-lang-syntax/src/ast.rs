@@ -74,6 +74,8 @@ pub struct ImportDecl {
 
 #[derive(Debug, Clone)]
 pub struct TypeDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub type_params: Vec<String>,
     pub fields: Vec<Field>,
@@ -104,6 +106,8 @@ impl EnumDecl {
 
 #[derive(Debug, Clone)]
 pub struct FunctionDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub params: Vec<Param>,
     pub return_type: TypeExpr,
@@ -185,6 +189,8 @@ impl Clause {
 
 #[derive(Debug, Clone)]
 pub struct SafetyDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub params: Vec<Param>,
     pub invariants: Vec<Spanned<Expr>>,
@@ -192,12 +198,16 @@ pub struct SafetyDecl {
 
 #[derive(Debug, Clone)]
 pub struct TheoremDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub body: Spanned<Expr>,
 }
 
 #[derive(Debug, Clone)]
 pub struct AxiomDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     pub name: String,
     pub body: Spanned<Expr>,
 }
@@ -221,6 +231,8 @@ pub struct GoalDecl {
 
 #[derive(Debug, Clone)]
 pub struct CoverageDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     /// Human-readable coverage scenario name (a string literal)
     pub name: String,
     /// Each dimension: (name, list of values as expressions — usually idents/lits)
@@ -248,6 +260,8 @@ pub struct CoverageDim {
 /// part of the post-state; unwritten fields follow frame semantics (D2).
 #[derive(Debug, Clone)]
 pub struct ExampleDecl {
+    /// Annotations preceding the declaration (`@source`, `@doc`, `@concept`, …).
+    pub annotations: Vec<Annotation>,
     /// Name of the intent this example instantiates.
     pub intent: String,
     /// Optional human-readable title.

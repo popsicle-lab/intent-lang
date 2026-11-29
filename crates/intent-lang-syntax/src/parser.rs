@@ -142,12 +142,16 @@ impl<'src> Parser<'src> {
         let start_span = self.peek_span();
         match self.peek() {
             Some(Token::Import) => {
+                if !annotations.is_empty() {
+                    return Err(self.error("annotations cannot precede `import`".to_string()));
+                }
                 let decl = self.parse_import()?;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Import(decl), span))
             }
             Some(Token::Type) => {
-                let decl = self.parse_type_decl()?;
+                let mut decl = self.parse_type_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Type(decl), span))
             }
@@ -157,7 +161,8 @@ impl<'src> Parser<'src> {
                 Ok(Spanned::new(Declaration::Enum(decl), span))
             }
             Some(Token::Function) => {
-                let decl = self.parse_function_decl()?;
+                let mut decl = self.parse_function_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Function(decl), span))
             }
@@ -167,17 +172,20 @@ impl<'src> Parser<'src> {
                 Ok(Spanned::new(Declaration::Intent(decl), span))
             }
             Some(Token::Safety) => {
-                let decl = self.parse_safety_decl()?;
+                let mut decl = self.parse_safety_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Safety(decl), span))
             }
             Some(Token::Theorem) => {
-                let decl = self.parse_theorem_decl()?;
+                let mut decl = self.parse_theorem_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Theorem(decl), span))
             }
             Some(Token::Axiom) => {
-                let decl = self.parse_axiom_decl()?;
+                let mut decl = self.parse_axiom_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Axiom(decl), span))
             }
@@ -187,12 +195,14 @@ impl<'src> Parser<'src> {
                 Ok(Spanned::new(Declaration::Goal(decl), span))
             }
             Some(Token::Coverage) => {
-                let decl = self.parse_coverage_decl()?;
+                let mut decl = self.parse_coverage_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Coverage(decl), span))
             }
             Some(Token::Example) => {
-                let decl = self.parse_example_decl()?;
+                let mut decl = self.parse_example_decl()?;
+                decl.annotations = annotations;
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Example(decl), span))
             }
@@ -282,6 +292,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::RBrace)?;
 
         Ok(TypeDecl {
+            annotations: Vec::new(),
             name,
             type_params,
             fields,
@@ -329,6 +340,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::RBrace)?;
 
         Ok(FunctionDecl {
+            annotations: Vec::new(),
             name,
             params,
             return_type,
@@ -464,6 +476,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::RBrace)?;
 
         Ok(SafetyDecl {
+            annotations: Vec::new(),
             name,
             params,
             invariants,
@@ -478,7 +491,11 @@ impl<'src> Parser<'src> {
         self.expect(&Token::LBrace)?;
         let body = self.parse_expr()?;
         self.expect(&Token::RBrace)?;
-        Ok(TheoremDecl { name, body })
+        Ok(TheoremDecl {
+            annotations: Vec::new(),
+            name,
+            body,
+        })
     }
 
     fn parse_axiom_decl(&mut self) -> Result<AxiomDecl, ParseError> {
@@ -487,7 +504,11 @@ impl<'src> Parser<'src> {
         self.expect(&Token::LBrace)?;
         let body = self.parse_expr()?;
         self.expect(&Token::RBrace)?;
-        Ok(AxiomDecl { name, body })
+        Ok(AxiomDecl {
+            annotations: Vec::new(),
+            name,
+            body,
+        })
     }
 
     // ── Goal (RFC A1) ────────────────────────────────────
@@ -653,7 +674,11 @@ impl<'src> Parser<'src> {
         }
         self.expect(&Token::RBrace)?;
 
-        Ok(CoverageDecl { name, dimensions })
+        Ok(CoverageDecl {
+            annotations: Vec::new(),
+            name,
+            dimensions,
+        })
     }
 
     // ── Example (rfc-modeling-integrity D5) ──────────────
@@ -696,6 +721,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::RBrace)?;
 
         Ok(ExampleDecl {
+            annotations: Vec::new(),
             intent,
             title,
             given,

@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod annotations;
 pub mod example;
 pub mod program;
 pub mod smt;

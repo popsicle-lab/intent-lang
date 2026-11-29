@@ -113,6 +113,8 @@ pub struct CheckOptions {
     pub show_safety: bool,
     pub include_asis: bool,
     pub strict: bool,
+    /// Project-defined annotation names (`--allow-annotation`).
+    pub extra_annotations: Vec<String>,
 }
 
 fn display(p: &Path) -> String {
@@ -197,6 +199,10 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
     };
     let prog = &r.program;
     let mut diags: Vec<Diagnostic> = r.diagnostics.clone();
+    diags.extend(intent_lang_core::annotations::check_annotations(
+        r.own_decls(),
+        &opts.extra_annotations,
+    ));
     diags.extend(
         check_program_from(prog, r.imported_decls)
             .into_iter()

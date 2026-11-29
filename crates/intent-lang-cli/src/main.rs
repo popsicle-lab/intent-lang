@@ -27,6 +27,11 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = OutputFormat::Text, global = true)]
     format: OutputFormat,
 
+    /// Project-defined annotation name accepted without a W0013 warning
+    /// (repeatable)
+    #[arg(long = "allow-annotation", value_name = "NAME", global = true)]
+    allow_annotation: Vec<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -162,6 +167,7 @@ fn main() {
                     show_safety,
                     include_asis,
                     strict,
+                    extra_annotations: cli.allow_annotation.clone(),
                 },
                 cli.format,
             );
