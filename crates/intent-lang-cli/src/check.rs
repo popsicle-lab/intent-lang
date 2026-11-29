@@ -22,7 +22,7 @@ use intent_lang_core::vcgen::{generate_vcs, VcKind};
 use intent_lang_core::{DiagLevel, Diagnostic};
 use intent_lang_syntax::ast::Declaration;
 
-use crate::{tool_info, OutputFormat, ToolInfo};
+use crate::{display, tool_info, OutputFormat, ToolInfo};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -117,9 +117,6 @@ pub struct CheckOptions {
     pub extra_annotations: Vec<String>,
 }
 
-fn display(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
-}
 
 fn level_str(l: DiagLevel) -> &'static str {
     match l {

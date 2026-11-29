@@ -1,0 +1,12 @@
+type Account { balance: Int  frozen: Bool }
+
+goal "余额不透支" { realized_by: [Withdraw] }
+
+intent Withdraw(a: Account, amount: Int) {
+  require funds: a.balance >= amount && amount > 0 else reject
+  ensure debit: a.balance' == a.balance - amount
+}
+
+intent Unfreeze(a: Account) {
+  ensure a.frozen' == false
+}

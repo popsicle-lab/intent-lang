@@ -248,7 +248,7 @@ goal_field ::= "rationale"   ":" STRING
 
 **类型检查**：`realized_by` 中的每个标识符必须是已声明的
 `safety` / `intent` / `theorem` 名字；否则发出 `W0010`（warning，
-不阻断 CI，但会出现在 `intent.consistency_report` 中）。
+不阻断 CI，但会出现在 `intent.check_report` 中）。
 
 **用途**：`intent impact` 通过 `realized_by` 反查"修改某条 intent
 影响哪些目标 / 哪些 stakeholder"，见 `docs/protocol/artifacts.md`。

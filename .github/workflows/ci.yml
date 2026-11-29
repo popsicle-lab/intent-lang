@@ -17,8 +17,14 @@ jobs:
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake build-essential
 
+      - name: Install pytest (acceptance adapter)
+        run: python3 -m pip install pytest
+
       - name: Run tests
         run: cargo test --workspace
+        env:
+          # The protocol and acceptance tests must not skip silently in CI.
+          INTENT_REQUIRE_PYTEST: "1"
 
       - name: Build release CLI
         run: cargo build --release -p intent-lang-cli

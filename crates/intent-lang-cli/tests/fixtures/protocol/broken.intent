@@ -1,0 +1,3 @@
+intent Broken(a: Int) {
+  require a >
+}

@@ -125,6 +125,10 @@ fn pytest_available() -> bool {
 #[test]
 fn seeded_bug_is_attributed_to_debit_clause() {
     if !pytest_available() {
+        assert!(
+            std::env::var_os("INTENT_REQUIRE_PYTEST").is_none(),
+            "INTENT_REQUIRE_PYTEST is set but python3 -m pytest is unavailable"
+        );
         eprintln!("skipping: python3/pytest not available");
         return;
     }

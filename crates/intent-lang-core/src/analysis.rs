@@ -67,7 +67,7 @@ pub fn intent_lifecycle(intent: &IntentDecl) -> Lifecycle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "lowercase")]
 pub enum Lifecycle {
     /// `@asis` — describes legacy code; excluded from primary consistency checks.
     AsIs,
@@ -774,7 +774,8 @@ pub fn impact(old: &Program, new: &Program) -> ImpactReport {
 #[derive(Debug, Clone, Serialize)]
 pub struct ExplainReport {
     pub target: String,
-    pub kind: String,
+    /// `intent` | `safety` | `goal` | …
+    pub subject_kind: String,
     pub plain_english: String,
     pub satisfying_example: Option<String>,
     pub violating_example: Option<String>,
@@ -828,7 +829,7 @@ pub fn explain(prog: &Program, name: &str) -> Option<ExplainReport> {
                 );
                 return Some(ExplainReport {
                     target: i.name.clone(),
-                    kind: "intent".to_string(),
+                    subject_kind: "intent".to_string(),
                     plain_english: plain,
                     // Placeholders: real witnesses require Z3 model — TODO Phase 2.
                     satisfying_example: Some(
@@ -860,7 +861,7 @@ pub fn explain(prog: &Program, name: &str) -> Option<ExplainReport> {
                 );
                 return Some(ExplainReport {
                     target: s.name.clone(),
-                    kind: "safety".to_string(),
+                    subject_kind: "safety".to_string(),
                     plain_english: plain,
                     satisfying_example: None,
                     violating_example: None,
@@ -881,7 +882,7 @@ pub fn explain(prog: &Program, name: &str) -> Option<ExplainReport> {
                 );
                 return Some(ExplainReport {
                     target: g.name.clone(),
-                    kind: "goal".to_string(),
+                    subject_kind: "goal".to_string(),
                     plain_english: plain,
                     satisfying_example: None,
                     violating_example: None,

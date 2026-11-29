@@ -1,310 +1,752 @@
 # intent-lang 工件协议（artifact protocol）
 
-> 本文档锁定 `intent` CLI 在 `--format json` 模式下输出的所有结构。
-> 这是上游消费者（popsicle skill、CI、IDE 插件、LLM agent）的稳定契约。
+> 本文档锁定 `intent` CLI 在 `--format json` 模式下输出的所有结构，是下游消费者（工作流引擎、CI、编辑器、LLM agent）的稳定契约。
+> 下游**只消费这些 JSON**，不链接解析库：语法演进时，下游不需要跟着升级。
 >
-> **变更纪律**：新增字段是次要版本；删除/重命名字段是主要版本。
-> 任何修改必须同时更新本文与 CLI；review 时把 schema diff 与代码 diff 一并审查。
-
-所有顶层 JSON 对象都包含 `kind` 字段，便于消费者识别。
-所有时间字段使用 ISO 8601；所有路径使用项目相对 POSIX 路径。
+> **变更纪律**：新增字段是次要版本；删除或重命名字段要升 `schema_version`。改动必须同时改本文与 CLI。
+> `crates/intent-lang-cli/tests/protocol.rs` 在夹具上运行每条命令，逐个比较本文示例与实际输出的字段路径；示例由 `scripts/protocol-examples.py` 从真实输出生成（数组只保留带来新字段的元素，长字符串截断）。
 
 ---
 
-## `intent.consistency_report`
+## 公共信封
 
-**来源**：`intent --format json check <file> [--include-asis]`
+每个顶层 JSON 对象都以这三个字段开头：
 
-**用途**：CI 门禁、popsicle `idd-verify` skill 的输入。
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `kind` | string | 工件类型，即本文各节标题 |
+| `schema_version` | int | 工件结构版本，当前为 `1` |
+| `tool` | object | `{name, version, commit}`。`commit` 是构建时的源码提交号，从 crates.io 构建时为 `null` |
+
+路径按命令行给出的形式输出，分隔符统一为 `/`。
+
+诊断对象在所有工件里结构相同：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `level` | `error` \| `warning` \| `info` | |
+| `code` | string | `E*` 类型与解析错误、`W*` 警告、`S*` 结构检查、`H*` 提示、`V*` 验证；解析失败为 `PARSE` |
+| `message` | string | |
+| `file` / `line` / `col` | string / int / int | 1 起算 |
+| `notes` | string[] | 补充说明 |
+
+---
+
+## `intent.check_report`
+
+**来源**：`intent --format json check <文件|目录> [--strict] [--include-asis] [--allow-annotation <名字>]…`
+
+**用途**：CI 门禁、工作流引擎的规约检查。
+
+给文件时 `mode` 为 `file`，检查这个文件和它导入的文件。给目录时 `mode` 为 `program`：目录下每个 `.intent` 文件各自检查，再做跨文件检查，结果在 `program` 段（见 SPEC 第 8.4 节）。两种模式的结构相同，`file` 模式没有 `program` 段。下例是 `program` 模式。
 
 ```json
 {
-  "kind": "intent.consistency_report",
-  "file": "examples/requirements/billing.intent",
+  "kind": "intent.check_report",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "mode": "program",
+  "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
+  "strict": false,
   "include_asis": false,
-  "diagnostics": [
+  "files": [
     {
-      "severity": "warning",
-      "code": "W0010",
-      "message": "goal references unresolved symbol: FooBar",
-      "span": { "start": 123, "end": 130 }
-    }
-  ],
-  "results": [
-    {
-      "name": "Transfer",
-      "kind": "intent",
-      "status": "verified",
-      "lifecycle": "tobe",
-      "detail": null
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+      "imports": [],
+      "diagnostics": [],
+      "results": [],
+      "structure": {
+        "unclaimed_intents": [],
+        "unclaimed_safeties": [],
+        "intents_without_example": [],
+        "lifecycles": [],
+        "states_unreachable": [],
+        "lifecycles_without_creation": [],
+        "lifecycles_with_multiple_entries": [],
+        "lifecycles_without_terminal": [],
+        "states_trapped": [],
+        "self_contradictory_intents": []
+      },
+      "ok": true
     },
     {
-      "name": "LegacyV1",
-      "kind": "intent",
-      "status": "skipped",
-      "lifecycle": "asis",
-      "detail": "legacy track; pass --include-asis to verify"
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/product.intent",
+      "imports": [
+        {
+          "path": "./concepts/catalog.intent",
+          "alias": "catalog",
+          "resolved": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent"
+        }
+      ],
+      "diagnostics": [
+        {
+          "level": "warning",
+          "code": "S0002",
+          "message": "intent `CreateProduct` has no `example` block",
+          "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/product.intent",
+          "line": 3,
+          "col": 1,
+          "notes": [
+            "an example with real business values guards against formalization drift (Z3 substitutes it into every clause) and seeds acceptance data"
+          ]
+        }
+      ],
+      "results": [
+        {
+          "name": "CreateProduct",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "lifecycle": "current"
+        }
+      ],
+      "structure": {
+        "unclaimed_intents": [],
+        "unclaimed_safeties": [],
+        "intents_without_example": [
+          "CreateProduct"
+        ],
+        "lifecycles": [],
+        "states_unreachable": [],
+        "lifecycles_without_creation": [],
+        "lifecycles_with_multiple_entries": [],
+        "lifecycles_without_terminal": [],
+        "states_trapped": [],
+        "self_contradictory_intents": []
+      },
+      "ok": true
     }
   ],
-  "summary": { "verified": 1, "violated": 0, "skipped": 1, "errors": 0 }
+  "program": {
+    "diagnostics": [],
+    "structure": {
+      "files": 4,
+      "goals": 1,
+      "unclaimed_intents": [],
+      "unclaimed_safeties": [],
+      "goals_without_realizer": [],
+      "unknown_realizers": [],
+      "duplicate_names": [],
+      "lifecycles": [
+        "ProductStatus"
+      ],
+      "states_unreachable": [],
+      "lifecycles_without_creation": [],
+      "lifecycles_with_multiple_entries": [],
+      "lifecycles_without_terminal": [],
+      "states_trapped": [],
+      "self_contradictory_intents": []
+    }
+  },
+  "summary": {
+    "files": 4,
+    "verified": 5,
+    "failed": 0,
+    "unknown": 0,
+    "error": 0,
+    "self_contradictory": 0,
+    "skipped": 0,
+    "asis_skipped": 0,
+    "errors": 0,
+    "warnings": 3
+  },
+  "ok": true
 }
 ```
 
 **字段语义**
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `results[].kind` | `intent` \| `safety` \| `theorem` \| `example` | 验证目标种类 |
-| `results[].status` | `verified` \| `violated` \| `skipped` \| `error` \| `self-contradictory` | 单条 VC 结果 |
-| `results[].lifecycle` | `tobe` \| `asis` \| `current` | 来自 `@tobe`/`@asis` 标注（无标注 = `current`） |
-| `results[].detail` | string \| null | 反例 / 跳过原因 / 错误信息（与 status 配套） |
+| 字段 | 说明 |
+|---|---|
+| `files[].imports[]` | `{path, alias, resolved}`；`resolved` 为 `null` 表示没能加载（同时有 `E0010` 诊断） |
+| `files[].results[].kind` | `intent` \| `theorem` \| `example` |
+| `files[].results[].status` | `verified` \| `failed` \| `unknown` \| `error` \| `self-contradictory` \| `skipped` \| `asis-skipped` |
+| `files[].results[].lifecycle` | `tobe` \| `asis` \| `current`（无标注） |
+| `files[].results[].detail` | 反例、跳过原因或错误信息；`verified` 时为 `null` |
+| `files[].structure` | 文件级结构检查的汇总；类型检查失败时没有这一段 |
+| `files[].ok` | 这个文件没有错误级诊断，且所有结果都是 `verified`、`skipped` 或 `asis-skipped` |
+| `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`） |
+| `summary` | 按 `status` 计数，外加错误级与警告级诊断的条数 |
+| `ok` | 所有文件 `ok`，且 `program.diagnostics` 里没有错误级诊断。为 `false` 时退出码 1 |
 
-**新增状态（rfc-modeling-integrity）**
+`self-contradictory`（`V0020`）：intent 的子句不可满足，任何“verified”都是空洞的。`kind = "example"` 的 `failed`（`V0021`）：例子的具体值与公式矛盾。
 
-- `self-contradictory`（`V0020`）：intent 自身子句不可满足 ——
-  没有任何状态能满足这个需求，任何"verified"都是空洞真。计入失败退出码。
-- `kind = "example"` 行（`V0021`）：`example` 块的 Z3 代入检查结果，
-  `failed` 表示作者的具体期望与形式化公式矛盾（形式化偏差被抓住）。
+---
 
-CI 退出码：`summary.violated > 0 \|\| summary.errors > 0` → 非零。
+## `intent.symbols`
+
+**来源**：`intent symbols <文件|目录>`（只有 JSON 输出）
+
+**用途**：下游需要“有哪些声明、引用了谁”时读它，而不是自己解析 `.intent`。例如工作流引擎做 goal 追溯，本体工具统计哪些概念被哪些 intent 用到。
+
+声明按文件原样列出（类型名是写法，不是重命名后的名字）。`declared_in` 给出类型名实际声明在哪个文件；内置类型为 `null`。
+
+```json
+{
+  "kind": "intent.symbols",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "mode": "program",
+  "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
+  "files": [
+    {
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+      "imports": [],
+      "types": [
+        {
+          "name": "Product",
+          "annotations": [],
+          "concept": null,
+          "fields": [
+            {
+              "type": "Int",
+              "declared_in": null,
+              "name": "productId"
+            },
+            {
+              "type": "ProductStatus",
+              "declared_in": {
+                "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+                "name": "ProductStatus"
+              },
+              "name": "status"
+            }
+          ]
+        }
+      ],
+      "enums": [
+        {
+          "name": "ProductStatus",
+          "annotations": [
+            {
+              "name": "lifecycle",
+              "args": []
+            }
+          ],
+          "concept": null,
+          "lifecycle": true,
+          "variants": [
+            "Draft"
+          ]
+        }
+      ],
+      "functions": [],
+      "intents": [],
+      "safeties": [],
+      "goals": [],
+      "examples": [],
+      "errors": []
+    },
+    {
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/goals.intent",
+      "imports": [],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [],
+      "safeties": [],
+      "goals": [
+        {
+          "name": "产品可以完整走完生命周期",
+          "annotations": [],
+          "kind": null,
+          "stakeholder": [],
+          "realized_by": [
+            "CreateProduct"
+          ]
+        }
+      ],
+      "examples": [],
+      "errors": []
+    },
+    {
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/product.intent",
+      "imports": [
+        {
+          "path": "./concepts/catalog.intent",
+          "alias": "catalog",
+          "resolved": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent"
+        }
+      ],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [
+        {
+          "name": "CreateProduct",
+          "lifecycle": "current",
+          "annotations": [],
+          "params": [
+            {
+              "type": "catalog.Product",
+              "declared_in": {
+                "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+                "name": "Product"
+              },
+              "name": "p"
+            }
+          ],
+          "modifies": null,
+          "clauses": [
+            {
+              "id": "CreateProduct/created",
+              "kind": "ensure",
+              "label": "created",
+              "else_reject": false,
+              "executability": "machine",
+              "text": "(p.status' == Draft)"
+            }
+          ],
+          "examples": 0
+        }
+      ],
+      "safeties": [],
+      "goals": [],
+      "examples": [],
+      "errors": []
+    }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `files[].types[].concept` / `enums[].concept` | `@concept("…")` 的参数，没有时为 `null` |
+| `files[].intents[].modifies` | `null`（未写，按 ensure 推断）、`"*"`，或路径数组 |
+| `files[].intents[].clauses[]` | 每条子句的稳定 ID（`Intent/label`，无标签时 `Intent/kind[i]`）、`else_reject`、`executability`（`machine` \| `manual`） |
+| `files[].intents[].examples` | 这个 intent 的 `example` 块个数 |
+| `files[].goals[].kind` | `capability` \| `guardrail` \| `null` |
+| `files[].errors` | 解析导入时的错误（`E0010`–`E0014`）；有错误时仍列出能列出的声明 |
 
 ---
 
 ## `intent.coverage_report`
 
-**来源**：`intent --format json coverage <file>`
+**来源**：`intent --format json coverage <文件>`
 
-**用途**：评审者扫"哪些维度组合还没被任何规则提到"。
+**用途**：评审时扫“哪些维度组合还没被任何规则提到”。
 
 ```json
 {
   "kind": "intent.coverage_report",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
   "file": "examples/requirements/access-control.intent",
   "coverages": [
     {
       "name": "permission-matrix",
       "total_combinations": 64,
-      "covered": 17,
+      "covered": 0,
       "uncovered": [
-        { "role": "Guest", "sensitivity": "Secret", "user_state": "authenticated", "resource_state": "archived" }
+        {
+          "resource_state": "normal",
+          "role": "Admin",
+          "sensitivity": "Public",
+          "user_state": "authenticated"
+        }
+      ],
+      "witnessed_by": {}
+    }
+  ]
+}
+```
+
+`uncovered[]` 的键是 `coverage` 块里的维度名；`witnessed_by` 的键是组合的文本形式。`covered` 按语法级见证判定（DECISIONS.md 决策 8），是沟通工具，不是证明。
+
+---
+
+## `intent.testspec`
+
+**来源**：`intent --format json testspec <文件>`
+
+**用途**：交给**独立的** LLM 或人写测试（反勾结：写 intent 的与写测试的不是同一个会话，见 LLM.md）。
+
+```json
+{
+  "kind": "intent.testspec",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "file": "examples/acceptance/transfer.intent",
+  "intents": [
+    {
+      "intent": "TransferSafe",
+      "lifecycle": "current",
+      "params": [
+        "sender: Account"
+      ],
+      "scenarios": [
+        {
+          "label": "happy-path",
+          "clause_ids": [
+            "TransferSafe/debit"
+          ],
+          "executability": "machine",
+          "assumptions": [
+            "(amount > 0)"
+          ],
+          "expected": "(sender.balance' == (sender.balance - amount)) && (receiver.balance' == (receiver.balance + amount))"
+        }
       ]
     }
   ]
 }
 ```
 
-**说明**：`covered` 用 *语法级见证* 判定（参见 DECISIONS.md 决策 8）。
-未覆盖意味着"这个组合的字面值没在任何 safety/intent 子句中出现"。
-人工 review 时可能裁定"已被通用规则覆盖"，这是 *沟通工具* 不是 *证明工具*。
+- `scenarios[].clause_ids`：这个场景行使的子句稳定 ID。
+- `scenarios[].executability`：`machine` \| `manual`（量词子句一律 `manual`）。
+- 带 `else reject` 的 require，其违反场景的 `expected` 是 `"operation rejected && all state unchanged"`，且为 `machine`。
+
+`scenarios` 是草稿，不能当作断言直接执行。
 
 ---
 
 ## `intent.diff`
 
-**来源**：`intent --format json diff <old> <new>`
+**来源**：`intent --format json diff <旧文件> <新文件>`
 
-**用途**：PR 评审、popsicle `spec-diff` skill 输入、breaking-change 通知。
+**用途**：评审、变更通知。
 
 ```json
 {
   "kind": "intent.diff",
-  "old_file": "billing.v1.intent",
-  "new_file": "billing.v2.intent",
-  "added": [{ "name": "PartialRefund", "kind": "intent" }],
-  "removed": [],
-  "modified": [
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
+  "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
+  "changes": [
     {
-      "name": "Transfer",
-      "kind": "intent",
-      "classification": "tightened",
-      "added_clauses":   ["require (amount <= sender.dailyLimit)"],
-      "removed_clauses": []
+      "kind": "added",
+      "decl_kind": "intent",
+      "name": "Unfreeze"
+    },
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Withdraw",
+      "classification": "reshaped",
+      "details": [
+        "+ require: ((a.balance >= amount) && (amount > 0))"
+      ]
     }
   ],
-  "summary": { "added": 1, "removed": 0, "modified": 1, "potentially_breaking": 0 }
+  "summary": {
+    "added": 1,
+    "removed": 1,
+    "modified": 1,
+    "potentially_breaking": 2
+  }
 }
 ```
 
-**`classification` 取值**
+`changes[].kind` 为 `added` \| `removed` \| `modified`；`modified` 带 `classification` 与 `details`。
 
-| 值 | 含义 | 兼容性 |
-|----|------|--------|
-| `loosened` | new require ⊆ old, new ensure ⊇ old | 一般向后兼容 |
-| `tightened` | new require ⊇ old, new ensure ⊆ old | 调用方可能违反 |
-| `reshaped` | 既不严格放宽也不严格收紧 | 视作 *潜在破坏* |
-| `renamed`  | 仅形如重命名（reserved，v2 启用） | — |
+| `classification` | 含义 |
+|---|---|
+| `loosened` | 新 require ⊆ 旧，新 ensure ⊇ 旧 |
+| `tightened` | 新 require ⊇ 旧，新 ensure ⊆ 旧 |
+| `reshaped` | 两者都不是；视作潜在破坏 |
 
-`potentially_breaking` 计入 `tightened` 与 `reshaped`。
-v1 使用语法启发式，v2 引入 Z3 自动判别（详见决策 10）。
+当前按子句文本集合判定（语法启发式）：给 require 加一个合取项会被判为 `reshaped`。改用 Z3 判断蕴含是后续版本的工作。`summary.potentially_breaking` 计 `tightened` 与 `reshaped`。
 
 ---
 
 ## `intent.impact`
 
-**来源**：`intent --format json impact <old> <new>`
+**来源**：`intent --format json impact <旧文件> <新文件>`
 
-**用途**：PR 描述自动填充"本次变更影响的目标 / stakeholder / 维度"。
+**用途**：PR 描述里列出受影响的目标与覆盖维度。
 
 ```json
 {
   "kind": "intent.impact",
-  "diff": { "...": "intent.diff 嵌入" },
-  "affected_goals":     ["用户余额永远满足透支底线"],
-  "affected_stakeholders": ["finance", "compliance"],
-  "affected_coverages": ["transfer-domain", "overdraft-policy"]
-}
-```
-
-影响分析当前基于：
-- `goal.realized_by` 反向索引
-- `coverage.dimensions[*].values` 与变更子句字面文本的交集
-
-未来扩展：跨文件 import 链、跨 spec 层引用。
-
----
-
-## `testspec.draft`
-
-**来源**：`intent --format json testspec <file>`
-
-**用途**：交给 *独立 LLM* 生成测试用例（**反勾结原则**：生成 intent 的
-LLM 与生成 testspec 的 LLM 必须不是同一个；详见 LLM.md）。
-
-```json
-{
-  "kind": "testspec.draft",
-  "file": "examples/requirements/billing.intent",
-  "intents": [
-    {
-      "name": "Transfer",
-      "lifecycle": "tobe",
-      "params": [{ "name": "amount", "type": "Int" }],
-      "rows": [
-        { "label": "happy-path",
-          "clause_ids": ["Transfer/debit", "Transfer/ensure[1]"],
-          "executability": "machine",
-          "given": "(amount > 0) && ...", "expect": "balance' == ..." },
-        { "label": "violates Transfer/require[0]",
-          "clause_ids": ["Transfer/require[0]"],
-          "executability": "manual",
-          "given": "!((amount > 0))", "expect": "behavior unspecified — caller error" }
-      ]
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
+  "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
+  "diff": {
+    "changes": [
+      {
+        "kind": "modified",
+        "decl_kind": "intent",
+        "name": "Withdraw",
+        "classification": "reshaped",
+        "details": [
+          "+ require: ((a.balance >= amount) && (amount > 0))"
+        ]
+      }
+    ],
+    "summary": {
+      "added": 1,
+      "removed": 1,
+      "modified": 1,
+      "potentially_breaking": 2
     }
-  ]
+  },
+  "affected_goals": [
+    "余额不透支"
+  ],
+  "affected_coverages": []
 }
 ```
 
-**升级（RFC executable-acceptance 4.4，次要版本）**：rows 增加
-
-- `clause_ids`：该场景行使的子句稳定 ID（命名优先 `Transfer/debit`、
-  序号兜底 `Transfer/ensure[0]`）；
-- `executability`：`machine` \| `manual`（D7 静态分类；量词子句一律
-  `manual`，`sampled` 待 `state` RFC 落地后启用）；
-- 带 `else reject` 的 require 违反行，`expect` 为
-  `"operation rejected && all state unchanged"` 且 `executability` 为 `machine`。
-
-`rows` 是 *草稿*：覆盖每条 require 的违反路径 + 一个 happy-path。
-下游必须把它转成具体语言的测试代码 *并独立验证*；不允许把 rows 当作直接断言。
+`affected_goals` 来自 `goal.realized_by` 的反向索引；`affected_coverages` 来自 `coverage` 维度值与变更子句文本的交集。
 
 ---
 
 ## `intent.explanation`
 
-**来源**：`intent --format json explain <file> <name>`
+**来源**：`intent --format json explain <文件> <名字>`
 
-**用途**：自动生成 PR/RFC 的"自然语言版"声明、给非工程 stakeholder 看。
+**用途**：给非工程人员看的自然语言说明。
 
 ```json
 {
   "kind": "intent.explanation",
-  "name": "Transfer",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "file": "examples/requirements/billing.intent",
+  "target": "Transfer",
   "subject_kind": "intent",
-  "summary": "Intent `Transfer` describes the operation that takes ...",
+  "plain_english": "Intent `Transfer` describes the operation that takes sender: Account, receiver: Account, amount: Int and constrains its behavior via 8 claus…",
+  "satisfying_example": "(run `intent check` and inspect Z3 model — automated witnesses pending)",
+  "violating_example": "(violation witness requires running with --counterexample flag)",
   "clauses": [
-    { "category": "precondition", "raw": "(amount > 0)", "naturalized": "(amount > 0)" }
+    {
+      "kind": "precondition",
+      "formal": "(amount > 0)",
+      "natural": "(amount > 0)"
+    }
+  ]
+}
+```
+
+`natural` 用模板翻译（`==>` → implies 等），不调用 LLM：解释器与生成器不能是同一个系统。
+
+---
+
+## `intent.trace_report`
+
+**来源**：`intent --format json trace <文件> [--facts <facts.md>]`
+
+**用途**：审计逆向出来的 intent 与它所依据的事实清单：哪些已确认的事实没有变成子句，哪些引用悬空或未确认。
+
+```json
+{
+  "kind": "intent.trace_report",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "intent_file": "plc4x.intent",
+  "facts_file": "plc4x.facts.md",
+  "parsed": {
+    "BEH": 38,
+    "SUS": 4,
+    "UNK": 2
+  },
+  "parsed_total": 44,
+  "statuses": {
+    "confirmed": 38,
+    "draft": 6
+  },
+  "confirmed_without_clause": [],
+  "undecided_suspicions": [
+    {
+      "id": "F-P4X-SUS-001",
+      "kind": "sus",
+      "status": "draft",
+      "status_raw": "draft",
+      "statement": "ConnectionBase.getMetadata() 默认 isRead/Write/Subscribe/BrowseSupported 均返回 true，与驱动实际能力可能不符",
+      "line": 368
+    }
   ],
-  "examples": {
-    "satisfying": "(run `intent check` and inspect Z3 model — automated witnesses pending)",
-    "violating":  "(violation witness requires running with --counterexample flag)"
+  "dangling_references": [],
+  "references_not_confirmed": [],
+  "parse_warnings": []
+}
+```
+
+`parsed` 与 `statuses` 的键分别是事实的种类与评审状态。
+
+---
+
+## `intent.acceptance_manifest`
+
+**来源**：`intent accept gen <文件> [--binding <toml>] [--out <目录>]`，写到 `<目录>/acceptance_manifest.json`
+
+**用途**：生成的测试与子句的对照表；`accept run` 读它归并结果。测试的断言消息里带 `clause <ID>`，失败可以归属到子句。
+
+```json
+{
+  "kind": "intent.acceptance_manifest",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "intent_file": "examples/acceptance/transfer.intent",
+  "binding_file": "examples/acceptance/transfer.intent.bind.toml",
+  "adapter": "python-pytest",
+  "tests": [
+    {
+      "name": "test_TransferSafe__example_0_____",
+      "scenario": "example[0]",
+      "clause_ids": [
+        "TransferSafe/debit"
+      ],
+      "expect_reject": false
+    }
+  ],
+  "manual_items": [],
+  "machine_clause_ids": [
+    "TransferSafe/active"
+  ],
+  "goal_clauses": {
+    "转账绝不能凭空创造或销毁资金": [
+      "TransferSafe/positive"
+    ]
   }
 }
 ```
 
-`naturalized` 使用 *模板* 翻译（替换 `==>` → "implies"，`&&` → "and"，等等）。
-不调用 LLM —— 这是 anti-collusion 设计：解释器与生成器不能是同一系统。
 
 ---
 
 ## `intent.acceptance_report`
 
-**来源**：`intent accept run <file> [--binding <toml>] [--out <dir>] [--gate strict|lenient]`
-（RFC executable-acceptance D9/D10，M-A1）
+**来源**：`intent --format json accept run <文件> [--binding <toml>] [--out <目录>] [--gate strict|lenient]`，同时写到 `<目录>/acceptance_report.json`
 
-**用途**：验收判定的合同证据；CI 门禁；visualizer HTML 渲染输入。
-报告的主语是**需求子句和 goal**，不是测试函数。
+**用途**：验收判定的证据。报告的主语是需求子句和 goal，不是测试函数。
 
 ```json
 {
   "kind": "intent.acceptance_report",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
   "file": "examples/acceptance/transfer.intent",
   "binding": "examples/acceptance/transfer.intent.bind.toml",
   "adapter": "python-pytest",
   "clauses": [
-    { "id": "TransferSafe/debit",  "status": "passed",  "scenarios": 4 },
-    { "id": "TransferSafe/credit", "status": "failed",
-      "detail": "AssertionError: clause TransferSafe/credit violated: ...",
-      "scenario": "happy", "scenarios": 4 },
-    { "id": "TransferSafe/frame",  "status": "blocked",
-      "reason": "not evaluated — earlier assertions failed in every scenario",
-      "scenarios": 0 },
-    { "id": "Ledger/invariant[0]", "status": "manual-pending",
-      "reason": "quantified clause — manual until `state` semantics land (D7)",
-      "scenarios": 0 }
+    {
+      "id": "TransferSafe/active",
+      "status": "passed",
+      "scenarios": 1
+    }
   ],
   "goals": [
-    { "name": "转账绝不能凭空创造或销毁资金",
-      "machine": { "passed": 5, "failed": 1, "total": 6 },
-      "manual":  { "confirmed": 0, "pending": 1 } }
+    {
+      "name": "转账绝不能凭空创造或销毁资金",
+      "machine": {
+        "passed": 6,
+        "failed": 0,
+        "total": 6
+      },
+      "manual": {
+        "confirmed": 0,
+        "pending": 0
+      }
+    }
   ],
-  "summary": { "passed": 5, "failed": 1, "manual_pending": 1, "tests_run": 7 },
-  "gate": { "mode": "strict", "verdict": "fail" }
+  "summary": {
+    "passed": 9,
+    "failed": 0,
+    "manual_pending": 0,
+    "tests_run": 7
+  },
+  "gate": {
+    "mode": "strict",
+    "verdict": "pass"
+  }
 }
 ```
 
-**`clauses[].status` 取值**
+| `clauses[].status` | 含义 | 算作通过 |
+|---|---|---|
+| `passed` | 行使这条子句的所有场景都通过 | 是 |
+| `failed` | 至少一个场景失败（`detail`、`scenario` 定位） | — |
+| `blocked` | 从未被求值（同一测试里更早的断言先失败了），绝不显示为通过 | 否 |
+| `manual-pending` | 不能机器检查，进人工清单 | 否 |
+| `manual-confirmed` | 人工确认完成 | 人工 |
 
-| 值 | 含义 | 计入"证明性通过" |
-|----|------|----|
-| `passed` | 所有行使该子句的场景断言通过 | ✅ |
-| `failed` | 至少一个场景断言失败（`detail`/`scenario` 定位） | — |
-| `blocked` | 从未被求值（同测试内更早断言先失败）—— 绝不伪装成绿色 | ❌ |
-| `manual-pending` | 不可机检（量词 / binding 未声明可观测状态），进人工清单 | ❌ |
-| `manual-confirmed` | 人工确认完成（签署机制见 open question 2） | 人工 |
-| `sampled-passed` / `sampled-failed` | 保留字段，`state` RFC 落地后启用 | ❌ |
+特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 
-特殊 ID：`{Intent}/frame`（D2 frame 断言）、`{Intent}/example[i]`（D5 示例期望）。
-
-**门禁**（D10）：`strict` 下 `failed > 0 || manual_pending > 0` → 退出码 1；
-`lenient` 下仅 `failed > 0` → 1（有 pending 时 verdict 为 `pass-with-pending`）。
-基础设施错误（pytest 缺失、binding 非法、需求 typecheck 失败）→ 退出码 2。
-
-配套工件 `acceptance_manifest.json`（kind=`intent.acceptance_manifest`）：
-`intent accept gen` 产出的测试 ↔ 子句映射表，`run` 读取它做归并；
-测试断言消息内嵌 `clause <ID>`，失败可精确归属到子句。
+门禁：`strict` 下 `failed > 0` 或 `manual_pending > 0` 时退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。基础设施错误（pytest 缺失、绑定非法、需求类型检查失败）退出码 2。
 
 ---
 
-## 退出码总表
+## `intent.error`
 
-| 命令 | 退出码 0 | 退出码 1 | 退出码 2 |
-|------|---------|---------|---------|
-| `check` | 全部 verified/skipped | 任一 violated / error / self-contradictory / example 失败 | — |
-| `parse` | 解析成功 | 词法/语法/类型错误 | — |
-| `coverage` | 计算成功 | 文件无法解析 | — |
-| `diff` / `impact` | 计算成功 | 任一文件无法解析 | — |
-| `testspec` / `explain` | 生成成功 | 文件无法解析 / 名字不存在 | — |
-| `accept gen` | 生成成功 | — | 解析/typecheck/binding 错误 |
-| `accept run` | 门禁通过 | 门禁不通过（见上） | 基础设施错误 |
+**来源**：`--format json` 下，除 `check` 以外的命令在加载、解析或解析导入失败时输出到 stdout（`check` 把这类失败写进 `intent.check_report` 的文件诊断）。
 
-`--format json` 模式下，错误也写入 stdout 的 JSON 对象（kind=`intent.error`），
-而不是 stderr，方便 pipeline 消费。
+```json
+{
+  "kind": "intent.error",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.2.0",
+    "commit": "44cde31"
+  },
+  "file": "crates/intent-lang-cli/tests/fixtures/protocol/broken.intent",
+  "diagnostics": [
+    {
+      "level": "error",
+      "code": "PARSE",
+      "message": "expected expression, found `}`",
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/broken.intent",
+      "line": 3,
+      "col": 1,
+      "notes": []
+    }
+  ]
+}
+```
+
+
+---
+
+## 退出码
+
+| 命令 | 0 | 1 | 2 |
+|---|---|---|---|
+| `check` | `ok` 为 `true` | `ok` 为 `false` | 目录读不了 |
+| `symbols` | 生成成功 | 根文件无法加载 | — |
+| `parse` | 解析成功 | 解析失败 | — |
+| `coverage`、`diff`、`impact`、`testspec`、`explain`、`trace` | 生成成功 | 文件无法加载、导入有错、名字不存在 | — |
+| `accept gen` | 生成成功 | 文件无法加载 | 类型检查或绑定错误 |
+| `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误 |

@@ -1,0 +1,7 @@
+import "./concepts/catalog.intent" as catalog
+
+intent RetireProduct(p: catalog.Product) {
+  require active: p.status == catalog.Active else reject
+  ensure retired: p.status' == Retired
+  invariant keeps_id: p.productId' == p.productId
+}

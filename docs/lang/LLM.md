@@ -111,7 +111,7 @@ intent-lang 的 CLI 现在提供 5 条与 LLM 协作的稳定工作流，每条�
 
 ```
 人类草稿 / LLM 草稿 → *.intent
-  └─ intent check --format json → intent.consistency_report
+  └─ intent check --format json → intent.check_report
        ├─ verified: 进入 review
        └─ violated: 把反例反馈给 LLM 让它重写
 ```
@@ -130,12 +130,12 @@ LLM 看到 Z3 反例（结构化 `variable = value`）后能精准修正子句�
 ### 3. 测试草稿（testspec draft）
 
 ```
-*.intent → intent testspec --format json → testspec.draft
+*.intent → intent testspec --format json → intent.testspec
   └─ 喂给 *另一个* LLM 转成具体测试代码（Rust/TS/Python）
 ```
 
 > ⚠️ **反勾结原则（anti-collusion）**：生成 `*.intent` 的 LLM 与
-> 把 `testspec.draft` 转成测试代码的 LLM **必须不是同一个会话/同一个上下文**。
+> 把 `intent.testspec` 转成测试代码的 LLM **必须不是同一个会话/同一个上下文**。
 > 否则它会偷偷修正一致的 bug —— 测试和 intent 双向作弊。
 >
 > 实操：仓库内提供两个独立技能——`.agents/skills/write-intent`（需求侧）

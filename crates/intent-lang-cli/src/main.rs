@@ -1,5 +1,6 @@
 mod check;
 mod facts;
+mod symbols;
 
 use std::path::PathBuf;
 use std::process;
@@ -68,6 +69,9 @@ enum Commands {
     },
     /// Parse and dump AST (debug)
     Parse { file: PathBuf },
+    /// List the declarations of a file, or of every file under a directory,
+    /// with imports resolved (`intent.symbols`; JSON only)
+    Symbols { path: PathBuf },
     /// Run completeness analysis on `coverage` blocks
     Coverage { file: PathBuf },
     /// Emit a test specification (scenarios per intent) — for downstream tools
@@ -149,8 +153,57 @@ pub fn tool_info() -> ToolInfo {
     }
 }
 
+pub(crate) fn display(p: &std::path::Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
+
+/// Serialize an artifact: `kind`, `schema_version` and `tool` first, then
+/// `head` (e.g. `file`), then the body's own fields.
+pub(crate) fn artifact<T: Serialize>(kind: &str, head: serde_json::Value, body: &T) -> String {
+    let mut out = serde_json::Map::new();
+    out.insert("kind".into(), kind.into());
+    out.insert("schema_version".into(), check::SCHEMA_VERSION.into());
+    out.insert("tool".into(), serde_json::to_value(tool_info()).unwrap());
+    if let serde_json::Value::Object(h) = head {
+        out.extend(h);
+    }
+    if let serde_json::Value::Object(b) = serde_json::to_value(body).unwrap() {
+        for (k, v) in b {
+            if k != "kind" {
+                out.insert(k, v);
+            }
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap()
+}
+
+/// In JSON mode, failures are an `intent.error` artifact on stdout.
+fn fail(file: &std::path::Path, code: &str, message: String, line: usize, col: usize) -> ! {
+    if matches!(FORMAT.get(), Some(OutputFormat::Json)) {
+        println!(
+            "{}",
+            artifact(
+                "intent.error",
+                serde_json::json!({ "file": display(file) }),
+                &serde_json::json!({
+                    "diagnostics": [{
+                        "level": "error", "code": code, "message": message,
+                        "file": display(file), "line": line, "col": col, "notes": []
+                    }]
+                })
+            )
+        );
+    } else {
+        eprintln!("  {} {code}: {message}\n    --> {}:{line}:{col}", "❌".red(), file.display());
+    }
+    process::exit(1);
+}
+
 fn main() {
     let cli = Cli::parse();
+    let _ = FORMAT.set(cli.format);
 
     match cli.command {
         Commands::Check {
@@ -176,6 +229,17 @@ fn main() {
             }
         }
         Commands::Parse { file } => cmd_parse(&file),
+        Commands::Symbols { path } => match symbols::collect(&path) {
+            Ok((program, files)) => println!(
+                "{}",
+                artifact(
+                    "intent.symbols",
+                    serde_json::json!({ "mode": if program { "program" } else { "file" }, "root": display(&path) }),
+                    &serde_json::json!({ "files": files }),
+                )
+            ),
+            Err(e) => fail(&path, "E0010", e, 1, 1),
+        },
         Commands::Coverage { file } => cmd_coverage(&file, cli.format),
         Commands::Testspec { file } => cmd_testspec(&file, cli.format),
         Commands::Diff { old, new } => cmd_diff(&old, &new, cli.format),
@@ -214,32 +278,18 @@ fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
     let mut loader = intent_lang_core::program::Loader::new();
     match intent_lang_core::program::resolve_file(&mut loader, path) {
         Ok(r) => {
-            let errors: Vec<_> = r
-                .diagnostics
-                .iter()
-                .filter(|d| d.level == DiagLevel::Error)
-                .collect();
-            if !errors.is_empty() {
-                for d in errors {
-                    let (line, col) = offset_to_line_col(&r.source, d.span.start);
-                    eprintln!("  {} {d}\n    --> {}:{line}:{col}", "❌".red(), path.display());
-                }
-                process::exit(1);
+            if let Some(d) = r.diagnostics.iter().find(|d| d.level == DiagLevel::Error) {
+                let (line, col) = offset_to_line_col(&r.source, d.span.start);
+                fail(path, &d.code, d.message.clone(), line, col);
             }
             r.program
         }
-        Err(e) => {
-            let at = match &e {
-                intent_lang_core::program::LoadError::Parse { span, .. } => {
-                    let source = std::fs::read_to_string(path).unwrap_or_default();
-                    let (line, col) = offset_to_line_col(&source, span.start);
-                    format!(" (at {}:{line}:{col})", path.display())
-                }
-                intent_lang_core::program::LoadError::Io(_) => String::new(),
-            };
-            eprintln!("  {} {}{at}", "❌".red(), e.message());
-            process::exit(1);
+        Err(intent_lang_core::program::LoadError::Parse { message, span }) => {
+            let source = std::fs::read_to_string(path).unwrap_or_default();
+            let (line, col) = offset_to_line_col(&source, span.start);
+            fail(path, "PARSE", message, line, col)
         }
+        Err(intent_lang_core::program::LoadError::Io(m)) => fail(path, "E0010", m, 1, 1),
     }
 }
 
@@ -272,7 +322,7 @@ fn cmd_trace(path: &PathBuf, facts_arg: Option<PathBuf>, fmt: OutputFormat) {
     );
 
     match fmt {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report).unwrap()),
+        OutputFormat::Json => println!("{}", artifact("intent.trace_report", serde_json::json!({}), &report)),
         OutputFormat::Text => print_trace_report(&report),
     }
 
@@ -392,7 +442,7 @@ fn cmd_coverage(path: &PathBuf, fmt: OutputFormat) {
     let report = coverage_report(&prog);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", artifact("intent.coverage_report", serde_json::json!({ "file": display(path) }), &report));
         }
         OutputFormat::Text => {
             println!("\n  {} {}\n", "Coverage".bold(), path.display());
@@ -440,7 +490,7 @@ fn cmd_testspec(path: &PathBuf, fmt: OutputFormat) {
     let spec = ana_testspec(&prog);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&spec).unwrap());
+            println!("{}", artifact("intent.testspec", serde_json::json!({ "file": display(path) }), &spec));
         }
         OutputFormat::Text => {
             println!("\n  {} {}\n", "Testspec".bold(), path.display());
@@ -473,7 +523,7 @@ fn cmd_diff(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
     let report = ana_diff(&p_old, &p_new);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", artifact("intent.diff", serde_json::json!({ "old_file": display(old), "new_file": display(new) }), &report));
         }
         OutputFormat::Text => print_diff(&report),
     }
@@ -531,7 +581,7 @@ fn cmd_impact(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
     let report = ana_impact(&p_old, &p_new);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", artifact("intent.impact", serde_json::json!({ "old_file": display(old), "new_file": display(new) }), &report));
         }
         OutputFormat::Text => {
             print_diff(&report.diff);
@@ -575,14 +625,14 @@ fn cmd_explain(path: &PathBuf, target: &str, fmt: OutputFormat) {
         }
         Some(report) => match fmt {
             OutputFormat::Json => {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                println!("{}", artifact("intent.explanation", serde_json::json!({ "file": display(path) }), &report));
             }
             OutputFormat::Text => {
                 println!(
                     "\n  {} {} ({})\n",
                     "Explain".bold(),
                     report.target.cyan().bold(),
-                    report.kind
+                    report.subject_kind
                 );
                 println!("  {}\n", report.plain_english);
                 if !report.clauses.is_empty() {
@@ -673,7 +723,7 @@ fn accept_generate(
     let manifest_path = out.join("acceptance_manifest.json");
     std::fs::write(
         &manifest_path,
-        serde_json::to_string_pretty(&gen.manifest).unwrap(),
+        artifact("intent.acceptance_manifest", serde_json::json!({}), &gen.manifest),
     )
     .expect("write manifest");
 
@@ -733,12 +783,12 @@ fn cmd_accept_run(
     let report = build_report(&manifest, &results, mode);
 
     let report_path = out.join("acceptance_report.json");
-    std::fs::write(&report_path, serde_json::to_string_pretty(&report).unwrap())
+    std::fs::write(&report_path, artifact("intent.acceptance_report", serde_json::json!({}), &report))
         .expect("write report");
 
     match fmt {
         OutputFormat::Json => {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", artifact("intent.acceptance_report", serde_json::json!({}), &report));
         }
         OutputFormat::Text => {
             println!(
