@@ -74,13 +74,16 @@ pub fn annotations_of(d: &Declaration) -> Option<(Site, &[Annotation])> {
 
 /// The `@concept("…")` id of a type or enum, if any.
 pub fn concept_of(annotations: &[Annotation]) -> Option<String> {
-    annotations.iter().find(|a| a.name == "concept").and_then(|a| match a.args.as_slice() {
-        [AnnotationArg::Positional(e)] => match &e.node {
-            Expr::StringLit(s) => Some(s.clone()),
+    annotations
+        .iter()
+        .find(|a| a.name == "concept")
+        .and_then(|a| match a.args.as_slice() {
+            [AnnotationArg::Positional(e)] => match &e.node {
+                Expr::StringLit(s) => Some(s.clone()),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    })
+        })
 }
 
 fn decl_name(d: &Declaration) -> String {
@@ -147,7 +150,10 @@ pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Ve
             if a.name == "concept" && concept_of(std::slice::from_ref(a)).is_none() {
                 out.push(warn(
                     "W0014",
-                    format!("`@concept` on {} `{name}` needs exactly one string argument", site.keyword()),
+                    format!(
+                        "`@concept` on {} `{name}` needs exactly one string argument",
+                        site.keyword()
+                    ),
                     &d.span,
                     vec!["e.g. `@concept(\"catalog.Product\")`".into()],
                 ));
@@ -184,26 +190,46 @@ mod tests {
 
     #[test]
     fn concept_on_type_is_kept_and_clean() {
-        let prog = intent_lang_syntax::parse("@concept(\"catalog.Product\")\ntype Product { id: Int }").unwrap();
-        let Declaration::Type(t) = &prog.declarations[0].node else { panic!() };
-        assert_eq!(concept_of(&t.annotations).as_deref(), Some("catalog.Product"));
+        let prog =
+            intent_lang_syntax::parse("@concept(\"catalog.Product\")\ntype Product { id: Int }")
+                .unwrap();
+        let Declaration::Type(t) = &prog.declarations[0].node else {
+            panic!()
+        };
+        assert_eq!(
+            concept_of(&t.annotations).as_deref(),
+            Some("catalog.Product")
+        );
         assert!(check_annotations(&prog.declarations, &[]).is_empty());
     }
 
     #[test]
     fn misspelled_tobe_is_reported() {
-        assert_eq!(codes("@tobee intent X(a: Int) { require a > 0 }", &[]), vec!["W0013"]);
+        assert_eq!(
+            codes("@tobee intent X(a: Int) { require a > 0 }", &[]),
+            vec!["W0013"]
+        );
     }
 
     #[test]
     fn project_annotations_are_allowed() {
-        assert!(codes("@owner(\"team-a\") intent X(a: Int) { require a > 0 }", &["owner"]).is_empty());
+        assert!(codes(
+            "@owner(\"team-a\") intent X(a: Int) { require a > 0 }",
+            &["owner"]
+        )
+        .is_empty());
     }
 
     #[test]
     fn misplaced_and_conflicting() {
-        assert_eq!(codes("@lifecycle intent X(a: Int) { require a > 0 }", &[]), vec!["W0014"]);
+        assert_eq!(
+            codes("@lifecycle intent X(a: Int) { require a > 0 }", &[]),
+            vec!["W0014"]
+        );
         assert_eq!(codes("@concept type T { a: Int }", &[]), vec!["W0014"]);
-        assert_eq!(codes("@asis @tobe intent X(a: Int) { require a > 0 }", &[]), vec!["E0015"]);
+        assert_eq!(
+            codes("@asis @tobe intent X(a: Int) { require a > 0 }", &[]),
+            vec!["E0015"]
+        );
     }
 }

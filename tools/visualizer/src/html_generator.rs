@@ -573,7 +573,9 @@ fn render_state_machine_tab(sm: &StateMachine, doc_model: &DocModel, program: &P
     out.push_str(&diagram_frame(&frame_id, &mermaid_body));
 
     if sm.state_enum.is_none() {
-        out.push_str("<p class=\"muted\">未检测到状态型流转（模型中没有 status 枚举的转换）。</p></div>");
+        out.push_str(
+            "<p class=\"muted\">未检测到状态型流转（模型中没有 status 枚举的转换）。</p></div>",
+        );
         return out;
     }
 
@@ -587,9 +589,13 @@ fn render_state_machine_tab(sm: &StateMachine, doc_model: &DocModel, program: &P
     }
 
     out.push_str("<h3 class=\"group-heading\">操作清单</h3>");
-    out.push_str("<table class=\"data-table\"><thead><tr><th>操作</th><th>说明</th></tr></thead><tbody>");
+    out.push_str(
+        "<table class=\"data-table\"><thead><tr><th>操作</th><th>说明</th></tr></thead><tbody>",
+    );
     for decl in &program.declarations {
-        let Declaration::Intent(i) = &decl.node else { continue };
+        let Declaration::Intent(i) = &decl.node else {
+            continue;
+        };
         if !names.contains(i.name.as_str()) {
             continue;
         }
@@ -670,7 +676,9 @@ fn render_safety_tab(graph: &GoalGraph, doc_model: &DocModel) -> String {
     );
 
     let row = |name: &str, doc_model: &DocModel| -> String {
-        let Some(v) = doc_model.safety.get(name) else { return String::new() };
+        let Some(v) = doc_model.safety.get(name) else {
+            return String::new();
+        };
         let params = v.params.join(", ");
         let invariant_preview = v.invariants.join("；  ");
         format!(
@@ -699,8 +707,11 @@ fn render_safety_tab(graph: &GoalGraph, doc_model: &DocModel) -> String {
         return out;
     }
 
-    let node_type: std::collections::HashMap<&str, &NodeType> =
-        graph.nodes.iter().map(|n| (n.id.as_str(), &n.node_type)).collect();
+    let node_type: std::collections::HashMap<&str, &NodeType> = graph
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), &n.node_type))
+        .collect();
 
     let mut any = false;
     for cluster in &graph.clusters {
@@ -714,7 +725,10 @@ fn render_safety_tab(graph: &GoalGraph, doc_model: &DocModel) -> String {
             continue;
         }
         any = true;
-        out.push_str(&format!("<h3 class=\"group-heading\">{}</h3>", html_escape(&cluster.title)));
+        out.push_str(&format!(
+            "<h3 class=\"group-heading\">{}</h3>",
+            html_escape(&cluster.title)
+        ));
         out.push_str(table_head);
         for name in names {
             out.push_str(&row(name, doc_model));

@@ -10,7 +10,9 @@ use intent_lang_syntax::lexer::Token;
 use logos::Logos;
 
 fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn token_class(tok: &Token) -> &'static str {

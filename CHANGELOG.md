@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
+Found by running executable acceptance against a real service (a catalog with a PostgreSQL
+database): an injected defect — a "fixed" SKU policy accepting several legal domains — passed,
+because each `else reject` require produced a single reject test.
+
+### Changed
+
+- **One reject test per way a rule can fail.** Besides the plain negation, every
+  `require … else reject` now yields a case per atomic condition violated while the rest of the
+  expression holds (through `&&`, `||`, `==>` and parentheses), deduplicated by witness values,
+  at most 9 per require. `(p == Fixed && n == 1) || (p == Global && n >= 1)` now tests
+  "fixed, none", "fixed, several" and "global, none". Extra scenarios are named
+  `violates <clause> case <n>`; `intent.acceptance_manifest` gains these tests.
+
+### Fixed
+
+- `intent accept run --out <relative path>` ran pytest inside the output directory with the
+  relative path, so pytest looked for `<out>/<out>/test_acceptance.py` and the run failed as an
+  infrastructure error.
+- Generated tests put only the requirements file's directory on `sys.path`; wiring kept next to
+  the binding (the usual layout when requirements and code live in different trees) could not be
+  imported. The binding file's directory now comes first, then the requirements file's.
+
 ## [0.3.0] - 2026-11-30
 
 Breaking: the JSON output of every command changed (see `docs/protocol/artifacts.md`), and

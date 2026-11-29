@@ -39,7 +39,11 @@ fn paths(v: &Value, prefix: &str, out: &mut BTreeSet<String>) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
-                let p = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let p = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 out.insert(p.clone());
                 paths(x, &p, out);
             }
@@ -65,7 +69,9 @@ fn documented() -> Vec<(String, Value)> {
     let mut out = Vec::new();
     for section in doc.split("\n## `").skip(1) {
         let kind = section.split('`').next().unwrap().to_string();
-        let Some(start) = section.find("```json\n") else { continue };
+        let Some(start) = section.find("```json\n") else {
+            continue;
+        };
         let body = &section[start + 8..];
         let end = body.find("\n```").unwrap();
         let v: Value = serde_json::from_str(&body[..end])
@@ -103,15 +109,34 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
     Some(match kind {
         "intent.check_report" => intent(&["check", &format!("{F}/program")]),
         "intent.symbols" => intent(&["symbols", &format!("{F}/program")]),
-        "intent.coverage_report" => intent(&["coverage", "examples/requirements/access-control.intent"]),
+        "intent.coverage_report" => {
+            intent(&["coverage", "examples/requirements/access-control.intent"])
+        }
         "intent.testspec" => intent(&["testspec", ACC]),
-        "intent.diff" => intent(&["diff", &format!("{F}/diff-old.intent"), &format!("{F}/diff-new.intent")]),
-        "intent.impact" => intent(&["impact", &format!("{F}/diff-old.intent"), &format!("{F}/diff-new.intent")]),
-        "intent.explanation" => intent(&["explain", "examples/requirements/billing.intent", "Transfer"]),
+        "intent.diff" => intent(&[
+            "diff",
+            &format!("{F}/diff-old.intent"),
+            &format!("{F}/diff-new.intent"),
+        ]),
+        "intent.impact" => intent(&[
+            "impact",
+            &format!("{F}/diff-old.intent"),
+            &format!("{F}/diff-new.intent"),
+        ]),
+        "intent.explanation" => intent(&[
+            "explain",
+            "examples/requirements/billing.intent",
+            "Transfer",
+        ]),
         "intent.trace_report" => intent(&["trace", "examples/plc4x/plc4x.intent"]),
         "intent.error" => intent(&["testspec", &format!("{F}/broken.intent")]),
         "intent.binding_check" => intent(&[
-            "accept", "check", ACC, "--binding", &format!("{F}/transfer-dead.bind.toml"), "--strict",
+            "accept",
+            "check",
+            ACC,
+            "--binding",
+            &format!("{F}/transfer-dead.bind.toml"),
+            "--strict",
         ]),
         "intent.acceptance_manifest" => {
             Command::new(env!("CARGO_BIN_EXE_intent"))
@@ -119,7 +144,10 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
                 .args(["accept", "gen", ACC, "--out", s])
                 .output()
                 .unwrap();
-            serde_json::from_str(&std::fs::read_to_string(scratch.join("acceptance_manifest.json")).unwrap()).unwrap()
+            serde_json::from_str(
+                &std::fs::read_to_string(scratch.join("acceptance_manifest.json")).unwrap(),
+            )
+            .unwrap()
         }
         "intent.acceptance_report" => {
             if !pytest_available() {
@@ -132,7 +160,9 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             }
             intent(&["accept", "run", ACC, "--out", s])
         }
-        other => panic!("artifacts.md documents `{other}`, which this test does not know how to produce"),
+        other => {
+            panic!("artifacts.md documents `{other}`, which this test does not know how to produce")
+        }
     })
 }
 
@@ -141,13 +171,30 @@ fn documented_artifacts_match_real_output() {
     let scratch = std::env::temp_dir().join(format!("intent-protocol-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let docs = documented();
-    assert!(docs.len() >= 12, "expected every artifact to be documented, found {}", docs.len());
+    assert!(
+        docs.len() >= 12,
+        "expected every artifact to be documented, found {}",
+        docs.len()
+    );
     let mut failures = Vec::new();
     for (kind, example) in &docs {
-        assert_eq!(example["kind"], Value::String(kind.clone()), "example under `{kind}` has another kind");
-        let Some(real) = actual(kind, &scratch) else { continue };
-        assert_eq!(real["kind"], Value::String(kind.clone()), "command for `{kind}` emitted another kind");
-        assert_eq!(real["schema_version"], example["schema_version"], "{kind}: schema_version");
+        assert_eq!(
+            example["kind"],
+            Value::String(kind.clone()),
+            "example under `{kind}` has another kind"
+        );
+        let Some(real) = actual(kind, &scratch) else {
+            continue;
+        };
+        assert_eq!(
+            real["kind"],
+            Value::String(kind.clone()),
+            "command for `{kind}` emitted another kind"
+        );
+        assert_eq!(
+            real["schema_version"], example["schema_version"],
+            "{kind}: schema_version"
+        );
         let (doc, out) = (key_paths(example), key_paths(&real));
         let undocumented: Vec<_> = out.difference(&doc).collect();
         let missing: Vec<_> = doc.difference(&out).collect();
@@ -156,5 +203,9 @@ fn documented_artifacts_match_real_output() {
         }
     }
     let _ = std::fs::remove_dir_all(&scratch);
-    assert!(failures.is_empty(), "artifacts.md is out of date (regenerate with scripts/protocol-examples.py):\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "artifacts.md is out of date (regenerate with scripts/protocol-examples.py):\n{}",
+        failures.join("\n")
+    );
 }

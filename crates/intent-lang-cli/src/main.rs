@@ -144,7 +144,12 @@ enum GateModeArg {
 
 /// `0.3.0 (4f0b780)` — the commit tells a release build from a build of main.
 const VERSION: &str = match option_env!("INTENT_GIT_COMMIT") {
-    Some(_) => concat!(env!("CARGO_PKG_VERSION"), " (", env!("INTENT_GIT_COMMIT"), ")"),
+    Some(_) => concat!(
+        env!("CARGO_PKG_VERSION"),
+        " (",
+        env!("INTENT_GIT_COMMIT"),
+        ")"
+    ),
     None => env!("CARGO_PKG_VERSION"),
 };
 
@@ -207,7 +212,11 @@ fn fail(file: &std::path::Path, code: &str, message: String, line: usize, col: u
             )
         );
     } else {
-        eprintln!("  {} {code}: {message}\n    --> {}:{line}:{col}", "❌".red(), file.display());
+        eprintln!(
+            "  {} {code}: {message}\n    --> {}:{line}:{col}",
+            "❌".red(),
+            file.display()
+        );
     }
     process::exit(1);
 }
@@ -338,7 +347,10 @@ fn cmd_trace(path: &PathBuf, facts_arg: Option<PathBuf>, fmt: OutputFormat) {
     );
 
     match fmt {
-        OutputFormat::Json => println!("{}", artifact("intent.trace_report", serde_json::json!({}), &report)),
+        OutputFormat::Json => println!(
+            "{}",
+            artifact("intent.trace_report", serde_json::json!({}), &report)
+        ),
         OutputFormat::Text => print_trace_report(&report),
     }
 
@@ -381,12 +393,7 @@ fn print_trace_report(report: &facts::TraceReport) {
     println!("     review status: {}\n", by_status.join(" / "));
 
     for w in &report.parse_warnings {
-        println!(
-            "  {} {} (line {})",
-            "⚠️".yellow(),
-            w.text.yellow(),
-            w.line
-        );
+        println!("  {} {} (line {})", "⚠️".yellow(), w.text.yellow(), w.line);
     }
     if !report.parse_warnings.is_empty() {
         println!();
@@ -458,7 +465,14 @@ fn cmd_coverage(path: &PathBuf, fmt: OutputFormat) {
     let report = coverage_report(&prog);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", artifact("intent.coverage_report", serde_json::json!({ "file": display(path) }), &report));
+            println!(
+                "{}",
+                artifact(
+                    "intent.coverage_report",
+                    serde_json::json!({ "file": display(path) }),
+                    &report
+                )
+            );
         }
         OutputFormat::Text => {
             println!("\n  {} {}\n", "Coverage".bold(), path.display());
@@ -506,7 +520,14 @@ fn cmd_testspec(path: &PathBuf, fmt: OutputFormat) {
     let spec = ana_testspec(&prog);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", artifact("intent.testspec", serde_json::json!({ "file": display(path) }), &spec));
+            println!(
+                "{}",
+                artifact(
+                    "intent.testspec",
+                    serde_json::json!({ "file": display(path) }),
+                    &spec
+                )
+            );
         }
         OutputFormat::Text => {
             println!("\n  {} {}\n", "Testspec".bold(), path.display());
@@ -539,7 +560,14 @@ fn cmd_diff(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
     let report = ana_diff(&p_old, &p_new);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", artifact("intent.diff", serde_json::json!({ "old_file": display(old), "new_file": display(new) }), &report));
+            println!(
+                "{}",
+                artifact(
+                    "intent.diff",
+                    serde_json::json!({ "old_file": display(old), "new_file": display(new) }),
+                    &report
+                )
+            );
         }
         OutputFormat::Text => print_diff(&report),
     }
@@ -597,7 +625,14 @@ fn cmd_impact(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
     let report = ana_impact(&p_old, &p_new);
     match fmt {
         OutputFormat::Json => {
-            println!("{}", artifact("intent.impact", serde_json::json!({ "old_file": display(old), "new_file": display(new) }), &report));
+            println!(
+                "{}",
+                artifact(
+                    "intent.impact",
+                    serde_json::json!({ "old_file": display(old), "new_file": display(new) }),
+                    &report
+                )
+            );
         }
         OutputFormat::Text => {
             print_diff(&report.diff);
@@ -641,7 +676,14 @@ fn cmd_explain(path: &PathBuf, target: &str, fmt: OutputFormat) {
         }
         Some(report) => match fmt {
             OutputFormat::Json => {
-                println!("{}", artifact("intent.explanation", serde_json::json!({ "file": display(path) }), &report));
+                println!(
+                    "{}",
+                    artifact(
+                        "intent.explanation",
+                        serde_json::json!({ "file": display(path) }),
+                        &report
+                    )
+                );
             }
             OutputFormat::Text => {
                 println!(
@@ -675,7 +717,11 @@ fn cmd_explain(path: &PathBuf, target: &str, fmt: OutputFormat) {
 
 fn default_binding_path(file: &PathBuf) -> PathBuf {
     let mut p = file.clone();
-    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let name = p
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     p.set_file_name(format!("{name}.bind.toml"));
     p
 }
@@ -694,10 +740,7 @@ fn accept_generate(
     let prog = parse_or_die(file);
     let diags = check_program(&prog);
     let mut fatal = false;
-    for d in diags
-        .iter()
-        .filter(|d| d.level == DiagLevel::Error)
-    {
+    for d in diags.iter().filter(|d| d.level == DiagLevel::Error) {
         eprintln!("  {} {}", "❌".red(), d);
         fatal = true;
     }
@@ -718,8 +761,15 @@ fn accept_generate(
     };
     let check = intent_lang_accept::check::check_binding(&prog, &binding, false);
     for f in &check.findings {
-        let icon = if f.level == "error" { "❌".red() } else { "⚠️".yellow() };
-        eprintln!("  {icon} {}[{}] {}: {}", f.level, f.code, f.entry, f.message);
+        let icon = if f.level == "error" {
+            "❌".red()
+        } else {
+            "⚠️".yellow()
+        };
+        eprintln!(
+            "  {icon} {}[{}] {}: {}",
+            f.level, f.code, f.entry, f.message
+        );
     }
     if !check.ok {
         eprintln!(
@@ -729,17 +779,20 @@ fn accept_generate(
         process::exit(2);
     }
 
-    let source_dir = file
-        .canonicalize()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir_of = |p: &PathBuf| {
+        p.canonicalize()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| ".".to_string())
+    };
+    let mut module_dirs = vec![dir_of(binding_path), dir_of(file)];
+    module_dirs.dedup();
     let gen = intent_lang_accept::codegen::generate(
         &prog,
         &binding,
         &file.to_string_lossy(),
         &binding_path.to_string_lossy(),
-        &source_dir.to_string_lossy(),
+        &module_dirs,
     );
 
     if let Err(e) = std::fs::create_dir_all(out) {
@@ -751,7 +804,11 @@ fn accept_generate(
     let manifest_path = out.join("acceptance_manifest.json");
     std::fs::write(
         &manifest_path,
-        artifact("intent.acceptance_manifest", serde_json::json!({}), &gen.manifest),
+        artifact(
+            "intent.acceptance_manifest",
+            serde_json::json!({}),
+            &gen.manifest,
+        ),
     )
     .expect("write manifest");
 
@@ -782,10 +839,25 @@ fn cmd_accept_check(file: &PathBuf, binding: Option<PathBuf>, strict: bool, fmt:
             )
         ),
         OutputFormat::Text => {
-            println!("\n  {} {} ↔ {}\n", "Binding check".bold(), file.display(), binding_path.display().to_string().cyan());
+            println!(
+                "\n  {} {} ↔ {}\n",
+                "Binding check".bold(),
+                file.display(),
+                binding_path.display().to_string().cyan()
+            );
             for f in &report.findings {
-                let icon = if f.level == "error" { "❌".red() } else { "⚠️".yellow() };
-                println!("  {icon} {}[{}] {}: {}", f.level, f.code, f.entry.bold(), f.message);
+                let icon = if f.level == "error" {
+                    "❌".red()
+                } else {
+                    "⚠️".yellow()
+                };
+                println!(
+                    "  {icon} {}[{}] {}: {}",
+                    f.level,
+                    f.code,
+                    f.entry.bold(),
+                    f.message
+                );
             }
             let s = &report.summary;
             println!(
@@ -817,7 +889,12 @@ fn cmd_accept_gen(file: &PathBuf, binding: Option<PathBuf>, out: &PathBuf) {
         out.join("acceptance_manifest.json").display()
     );
     if !manifest.manual_items.is_empty() {
-        println!("\n  {}", "Manual checklist (D7 — never silently skipped):".yellow().bold());
+        println!(
+            "\n  {}",
+            "Manual checklist (D7 — never silently skipped):"
+                .yellow()
+                .bold()
+        );
         for m in &manifest.manual_items {
             println!("    • {} — {}", m.clause_id.yellow(), m.reason);
         }
@@ -853,12 +930,18 @@ fn cmd_accept_run(
     let report = build_report(&manifest, &results, mode);
 
     let report_path = out.join("acceptance_report.json");
-    std::fs::write(&report_path, artifact("intent.acceptance_report", serde_json::json!({}), &report))
-        .expect("write report");
+    std::fs::write(
+        &report_path,
+        artifact("intent.acceptance_report", serde_json::json!({}), &report),
+    )
+    .expect("write report");
 
     match fmt {
         OutputFormat::Json => {
-            println!("{}", artifact("intent.acceptance_report", serde_json::json!({}), &report));
+            println!(
+                "{}",
+                artifact("intent.acceptance_report", serde_json::json!({}), &report)
+            );
         }
         OutputFormat::Text => {
             println!(
@@ -876,7 +959,12 @@ fn cmd_accept_run(
                         c.scenarios
                     ),
                     "failed" => {
-                        println!("  {} {} — {}", "❌".red(), c.id.red().bold(), "FAILED".red().bold());
+                        println!(
+                            "  {} {} — {}",
+                            "❌".red(),
+                            c.id.red().bold(),
+                            "FAILED".red().bold()
+                        );
                         if let Some(d) = &c.detail {
                             println!("       {}", d);
                         }

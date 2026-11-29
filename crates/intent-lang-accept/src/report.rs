@@ -38,9 +38,13 @@ pub fn parse_junit(xml: &str) -> Vec<TestResult> {
             let body_end = rest.find("</testcase>").unwrap_or(rest.len());
             let body = &rest[tag_end + 1..body_end];
             if let Some(fpos) = body.find("<failure").or_else(|| body.find("<error")) {
-                let ftag_end = body[fpos..].find('>').map(|i| fpos + i + 1).unwrap_or(body.len());
+                let ftag_end = body[fpos..]
+                    .find('>')
+                    .map(|i| fpos + i + 1)
+                    .unwrap_or(body.len());
                 let ftag = &body[fpos..ftag_end];
-                let msg = extract_attr(ftag, "message").unwrap_or_else(|| "test failed".to_string());
+                let msg =
+                    extract_attr(ftag, "message").unwrap_or_else(|| "test failed".to_string());
                 Some(unescape_xml(&msg))
             } else {
                 None
@@ -143,6 +147,13 @@ pub enum GateMode {
 /// Returns Err only on infrastructure failure (pytest missing etc.);
 /// test failures are normal data.
 pub fn run_pytest(test_file: &Path, out_dir: &Path) -> Result<String, String> {
+    // pytest runs inside `out_dir`, so relative paths would resolve twice.
+    let abs = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("cannot resolve {}: {e}", p.display()))
+    };
+    let (test_file, out_dir) = (abs(test_file)?, abs(out_dir)?);
+    let (test_file, out_dir) = (test_file.as_path(), out_dir.as_path());
     let junit_path = out_dir.join("junit.xml");
     let status = Command::new("python3")
         .arg("-m")

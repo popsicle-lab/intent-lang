@@ -82,7 +82,10 @@ impl Loader {
             return hit.clone();
         }
         let loaded = match std::fs::read_to_string(path) {
-            Err(e) => Err(LoadError::Io(format!("cannot read {}: {e}", path.display()))),
+            Err(e) => Err(LoadError::Io(format!(
+                "cannot read {}: {e}",
+                path.display()
+            ))),
             Ok(source) => match intent_lang_syntax::parse(&source) {
                 Err(e) => Err(LoadError::Parse {
                     message: e.message,
@@ -210,7 +213,13 @@ impl ResolvedFile {
     }
 }
 
-fn diag(level: DiagLevel, code: &str, message: String, span: &Span, notes: Vec<String>) -> Diagnostic {
+fn diag(
+    level: DiagLevel,
+    code: &str,
+    message: String,
+    span: &Span,
+    notes: Vec<String>,
+) -> Diagnostic {
     Diagnostic {
         level,
         code: code.to_string(),
@@ -299,7 +308,12 @@ fn build_graph(loader: &mut Loader, root: Rc<ParsedFile>) -> Graph {
         };
         let alias = import_alias(&imp);
         let report_span = via.clone().unwrap_or_else(|| span.clone());
-        let base = g.modules[m].file.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let base = g.modules[m]
+            .file
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let target_path = normalize(&base.join(rel));
         let chain = if m == 0 {
             String::new()
@@ -407,7 +421,13 @@ struct Exports {
 fn sanitize(s: &str) -> String {
     let mut out: String = s
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if out.chars().next().is_none_or(|c| c.is_ascii_digit()) {
         out.insert(0, 'm');
@@ -430,7 +450,12 @@ fn resolve(loader: &mut Loader, root: Rc<ParsedFile>) -> ResolvedFile {
     let mut prefixes: Vec<String> = Vec::with_capacity(n);
     let mut used: BTreeSet<String> = BTreeSet::new();
     for m in &g.modules {
-        let stem = m.file.path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
+        let stem = m
+            .file
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("module");
         let mut p = sanitize(stem);
         let mut k = 2;
         while !used.insert(p.clone()) {
@@ -553,7 +578,9 @@ fn resolve(loader: &mut Loader, root: Rc<ParsedFile>) -> ResolvedFile {
         .map(|(e, vs)| {
             (
                 e.clone(),
-                vs.iter().map(|v| (v.clone(), canonical_variant(e, v))).collect(),
+                vs.iter()
+                    .map(|v| (v.clone(), canonical_variant(e, v)))
+                    .collect(),
             )
         })
         .collect();
@@ -653,7 +680,10 @@ fn resolve(loader: &mut Loader, root: Rc<ParsedFile>) -> ResolvedFile {
                 Declaration::Type(t) => {
                     structs.insert(
                         t.name.clone(),
-                        t.fields.iter().map(|f| (f.name.clone(), type_name(&f.ty))).collect(),
+                        t.fields
+                            .iter()
+                            .map(|f| (f.name.clone(), type_name(&f.ty)))
+                            .collect(),
                     );
                 }
                 Declaration::Function(f) => {
@@ -836,7 +866,9 @@ impl Rewriter<'_> {
             }
             TypeExpr::Qualified(alias, name) => {
                 let Some(&mi) = self.scope.aliases.get(alias.as_str()) else {
-                    let msg = format!("unknown module `{alias}` in `{alias}.{name}`: no import uses this alias");
+                    let msg = format!(
+                        "unknown module `{alias}` in `{alias}.{name}`: no import uses this alias"
+                    );
                     self.emit(error("E0012", msg, span));
                     return;
                 };
@@ -1012,7 +1044,10 @@ impl Rewriter<'_> {
                 .values()
                 .filter(|(c, k)| {
                     *k == SymbolKind::Enum
-                        && self.variants.get(c).is_some_and(|vs| vs.iter().any(|(v, _)| v == variant))
+                        && self
+                            .variants
+                            .get(c)
+                            .is_some_and(|vs| vs.iter().any(|(v, _)| v == variant))
                 })
                 .map(|(c, _)| c)
                 .collect();
@@ -1212,8 +1247,15 @@ pub struct ProgramStructure {
 /// - `S0001` an intent / safety no goal of the program claims;
 /// - `S0003`–`S0008` lifecycle checks per `@lifecycle` enum, over the
 ///   intents of every file that uses it.
-pub fn check_program_level(files: &[ResolvedFile], strict: bool) -> (Vec<FileDiagnostic>, ProgramStructure) {
-    let soft = if strict { DiagLevel::Error } else { DiagLevel::Warning };
+pub fn check_program_level(
+    files: &[ResolvedFile],
+    strict: bool,
+) -> (Vec<FileDiagnostic>, ProgramStructure) {
+    let soft = if strict {
+        DiagLevel::Error
+    } else {
+        DiagLevel::Warning
+    };
     let mut out = Vec::new();
     let mut summary = ProgramStructure {
         files: files.len(),
@@ -1260,7 +1302,9 @@ pub fn check_program_level(files: &[ResolvedFile], strict: bool) -> (Vec<FileDia
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     for f in files {
         for d in f.own_decls() {
-            let Declaration::Goal(g) = &d.node else { continue };
+            let Declaration::Goal(g) = &d.node else {
+                continue;
+            };
             summary.goals += 1;
             if g.realized_by.is_empty() {
                 summary.goals_without_realizer.push(g.name.clone());
@@ -1367,7 +1411,9 @@ pub fn check_program_level(files: &[ResolvedFile], strict: bool) -> (Vec<FileDia
                 }
             }
         }
-        let merged = Program { declarations: decls };
+        let merged = Program {
+            declarations: decls,
+        };
         // Report at the enum's declaration when it is part of the program.
         let (file, span) = files
             .iter()
@@ -1381,7 +1427,14 @@ pub fn check_program_level(files: &[ResolvedFile], strict: bool) -> (Vec<FileDia
             .map(|(f, s)| (f.path.clone(), s))
             .unwrap_or_else(|| (module.clone(), Span::new(0, 0)));
         let mut diags = Vec::new();
-        crate::structure::check_lifecycle(&merged, name, span, soft, &mut diags, &mut summary.lifecycle);
+        crate::structure::check_lifecycle(
+            &merged,
+            name,
+            span,
+            soft,
+            &mut diags,
+            &mut summary.lifecycle,
+        );
         out.extend(diags.into_iter().map(|d| FileDiagnostic {
             file: file.clone(),
             diagnostic: d,
@@ -1461,7 +1514,9 @@ mod tests {
         );
         assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
         assert_eq!(r.imported_decls, 2);
-        let Declaration::Intent(i) = &r.own_decls()[0].node else { panic!() };
+        let Declaration::Intent(i) = &r.own_decls()[0].node else {
+            panic!()
+        };
         assert_eq!(i.params[0].ty, TypeExpr::Named("Product".into()));
     }
 
@@ -1505,8 +1560,14 @@ mod tests {
     fn colliding_names_are_renamed_and_need_qualification() {
         let r = resolve_mem(
             &[
-                ("p/a.intent", "enum State { Active, Closed }\ntype Doc { s: State }"),
-                ("p/b.intent", "enum State { Active, Gone }\ntype Item { s: State }"),
+                (
+                    "p/a.intent",
+                    "enum State { Active, Closed }\ntype Doc { s: State }",
+                ),
+                (
+                    "p/b.intent",
+                    "enum State { Active, Gone }\ntype Item { s: State }",
+                ),
                 (
                     "p/r.intent",
                     r#"
@@ -1525,7 +1586,9 @@ mod tests {
         );
         // `State` is ambiguous; everything typed resolves.
         assert_eq!(codes(&r), vec!["E0013", "E0013"]);
-        let Declaration::Intent(i) = &r.own_decls()[0].node else { panic!() };
+        let Declaration::Intent(i) = &r.own_decls()[0].node else {
+            panic!()
+        };
         let text: Vec<String> = i
             .clauses
             .iter()
@@ -1558,7 +1621,9 @@ mod tests {
             "p/r.intent",
         );
         assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
-        let Declaration::Intent(i) = &r.own_decls()[1].node else { panic!() };
+        let Declaration::Intent(i) = &r.own_decls()[1].node else {
+            panic!()
+        };
         assert_eq!(i.params[0].ty, TypeExpr::Named("Decision".into()));
         assert_eq!(i.params[1].ty, TypeExpr::Named("a__Decision".into()));
     }

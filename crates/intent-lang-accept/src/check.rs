@@ -75,7 +75,13 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
     for d in &prog.declarations {
         match &d.node {
             Declaration::Intent(i) => {
-                intents.insert(&i.name, (i.params.iter().map(|p| p.name.as_str()).collect(), intent_lifecycle(i)));
+                intents.insert(
+                    &i.name,
+                    (
+                        i.params.iter().map(|p| p.name.as_str()).collect(),
+                        intent_lifecycle(i),
+                    ),
+                );
             }
             Declaration::Type(t) => {
                 types.insert(&t.name, t.fields.iter().map(|f| f.name.as_str()).collect());
@@ -98,7 +104,11 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         match intents.get(name.as_str()) {
             None => {
                 dead += 1;
-                findings.push(error("B0001", entry, format!("no intent `{name}` in the requirements")));
+                findings.push(error(
+                    "B0001",
+                    entry,
+                    format!("no intent `{name}` in the requirements"),
+                ));
             }
             Some((params, _)) => {
                 for p in placeholders(&op.call) {
@@ -106,7 +116,10 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
                         findings.push(error(
                             "B0003",
                             entry.clone(),
-                            format!("`{{{p}}}` in `call` is not a parameter of `{name}` ({})", params.join(", ")),
+                            format!(
+                                "`{{{p}}}` in `call` is not a parameter of `{name}` ({})",
+                                params.join(", ")
+                            ),
                         ));
                     }
                 }
@@ -118,7 +131,11 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         match types.get(name.as_str()) {
             None => {
                 dead += 1;
-                findings.push(error("B0002", entry, format!("no type `{name}` in the requirements")));
+                findings.push(error(
+                    "B0002",
+                    entry,
+                    format!("no type `{name}` in the requirements"),
+                ));
             }
             Some(fields) => {
                 for p in placeholders(&t.construct) {
@@ -139,11 +156,19 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         match types.get(ty) {
             None => {
                 dead += 1;
-                findings.push(error("B0004", entry, format!("no type `{ty}` in the requirements")));
+                findings.push(error(
+                    "B0004",
+                    entry,
+                    format!("no type `{ty}` in the requirements"),
+                ));
             }
             Some(fields) if !fields.contains(field) => {
                 dead += 1;
-                findings.push(error("B0004", entry, format!("type `{ty}` has no field `{field}`")));
+                findings.push(error(
+                    "B0004",
+                    entry,
+                    format!("type `{ty}` has no field `{field}`"),
+                ));
             }
             Some(_) => {
                 for p in placeholders(&s.read) {
@@ -162,15 +187,26 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         let entry = format!("manual.{name}");
         if !intents.contains_key(name.as_str()) {
             dead += 1;
-            findings.push(error("B0006", entry, format!("no intent `{name}` in the requirements")));
+            findings.push(error(
+                "B0006",
+                entry,
+                format!("no intent `{name}` in the requirements"),
+            ));
         } else if binding.ops.contains_key(name) {
-            findings.push(error("B0006", entry, format!("`{name}` has both an `ops` and a `manual` entry")));
+            findings.push(error(
+                "B0006",
+                entry,
+                format!("`{name}` has both an `ops` and a `manual` entry"),
+            ));
         }
     }
 
     let mut unbound = Vec::new();
     for (name, (_, lc)) in &intents {
-        if *lc == Lifecycle::AsIs || binding.ops.contains_key(*name) || binding.manual.contains_key(*name) {
+        if *lc == Lifecycle::AsIs
+            || binding.ops.contains_key(*name)
+            || binding.manual.contains_key(*name)
+        {
             continue;
         }
         unbound.push(name.to_string());
@@ -188,7 +224,11 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
     let warnings = findings.len() - errors;
     BindingCheck {
         summary: CheckSummary {
-            ops_bound: binding.ops.keys().filter(|k| intents.contains_key(k.as_str())).count(),
+            ops_bound: binding
+                .ops
+                .keys()
+                .filter(|k| intents.contains_key(k.as_str()))
+                .count(),
             manual: binding.manual.len(),
             unbound_intents: unbound,
             dead_entries: dead,

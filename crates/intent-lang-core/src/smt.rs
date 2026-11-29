@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use intent_lang_syntax::ast::*;
-use z3::{Config, SatResult, Solver, with_z3_config};
+use z3::{with_z3_config, Config, SatResult, Solver};
 
 use crate::vcgen::{VcKind, VerificationCondition};
 
@@ -10,9 +10,15 @@ use crate::vcgen::{VcKind, VerificationCondition};
 #[derive(Debug, Clone)]
 pub enum VerifyResult {
     Verified,
-    Failed { counterexample: String },
-    Unknown { reason: String },
-    Error { message: String },
+    Failed {
+        counterexample: String,
+    },
+    Unknown {
+        reason: String,
+    },
+    Error {
+        message: String,
+    },
     /// The intent's own clauses (require ∧ ensure ∧ invariant ∧ frame) are
     /// unsatisfiable: no state can ever satisfy this requirement. Without
     /// this check a contradictory intent would be *vacuously* "verified"
@@ -574,14 +580,20 @@ fn find_matching_paren(s: &str) -> Option<usize> {
 #[derive(Debug, Clone)]
 pub enum SatOutcome {
     /// Satisfiable, with the model as (flattened_name, value) pairs.
-    Sat { model: Vec<(String, String)> },
+    Sat {
+        model: Vec<(String, String)>,
+    },
     Unsat,
-    Unknown { reason: String },
+    Unknown {
+        reason: String,
+    },
     /// The query never reached the solver intact — see [`load_solver`]. Kept
     /// separate from `Unknown` because a caller may reasonably act on a
     /// timeout (retry, widen the budget) while this one means the tool is
     /// broken and no answer from this query may be used.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// Run Z3 on an SMT input expecting a satisfiability query (not a proof).

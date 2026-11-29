@@ -255,6 +255,16 @@ reject_signal = "raises"         # raises | returns_error:<pattern>
 error_type = "bank_demo.TransferError"
 ```
 
+拒绝用例（0.3.1 起）：每条 `require … else reject` 不只生成一个反例。除了直接取反，
+还对条件里的每个原子条件各生成一个“只有它不成立、其余成立”的用例（穿过 `&&`、`||`、
+`==>` 与括号），按取值去重，每条最多 9 个。例如
+`(policy == Fixed && count == 1) || (policy == Global && count >= 1)` 会得到
+“固定、0 个”“固定、多个”“全球、0 个”三个用例；只取一个反例时，实现放过“固定、多个”
+也测不出来。附加用例的场景名是 `violates <子句> case <n>`。
+
+源模块的查找：生成的测试先把 binding 文件所在目录、再把需求文件所在目录放进
+`sys.path`，装配代码与 binding 放在一起即可被导入。
+
 设计约束：
 
 - 声明式，不含控制流 —— binding 是数据不是程序，保证可审查、可 diff；

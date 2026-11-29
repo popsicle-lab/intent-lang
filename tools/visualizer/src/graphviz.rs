@@ -1,8 +1,7 @@
 /// Graphviz DOT format renderer
-
-use crate::goal_graph::{GoalGraph, NodeType, EdgeType};
-use std::process::{Command, Stdio};
+use crate::goal_graph::{EdgeType, GoalGraph, NodeType};
 use std::io::Write;
+use std::process::{Command, Stdio};
 
 pub fn render(graph: &impl DotRenderable) -> String {
     graph.to_dot()
@@ -47,7 +46,9 @@ impl DotRenderable for GoalGraph {
                 EdgeType::References => ("dotted", "gray"),
             };
 
-            let label = edge.label.as_ref()
+            let label = edge
+                .label
+                .as_ref()
                 .map(|l| format!(", label=\"{}\"", escape_dot(l)))
                 .unwrap_or_default();
 
@@ -63,8 +64,7 @@ impl DotRenderable for GoalGraph {
 }
 
 fn escape_dot(text: &str) -> String {
-    text.replace("\"", "\\\"")
-        .replace("\n", "\\n")
+    text.replace("\"", "\\\"").replace("\n", "\\n")
 }
 
 /// Convert DOT to SVG using graphviz
@@ -75,7 +75,12 @@ pub fn dot_to_svg(dot: &str) -> anyhow::Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| anyhow::anyhow!("Failed to spawn 'dot' command. Is Graphviz installed? Error: {}", e))?;
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to spawn 'dot' command. Is Graphviz installed? Error: {}",
+                e
+            )
+        })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(dot.as_bytes())?;

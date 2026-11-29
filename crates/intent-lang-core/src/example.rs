@@ -137,7 +137,9 @@ fn check_one(
                     matches!(solve_constraints(&vc_shell, prog, &one), SatOutcome::Unsat)
                 })
                 .map(|eq| match &eq.node {
-                    Expr::BinOp(l, BinOp::Eq, _) => expr_to_text(l).trim_end_matches('\'').to_string(),
+                    Expr::BinOp(l, BinOp::Eq, _) => {
+                        expr_to_text(l).trim_end_matches('\'').to_string()
+                    }
                     _ => expr_to_text(eq),
                 })
                 .unwrap_or_else(|| "(several fields together)".to_string());

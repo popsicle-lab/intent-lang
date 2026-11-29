@@ -66,7 +66,10 @@ fn both_fixtures_verify_green_under_z3() {
     // demonstrates the failure it was collected for.
     for (name, src) in [("unsound", UNSOUND), ("sound", SOUND)] {
         let failures = verification_failures(src);
-        assert!(failures.is_empty(), "{name} fixture should verify: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "{name} fixture should verify: {failures:?}"
+        );
     }
 }
 
@@ -107,7 +110,11 @@ fn the_sound_version_declares_the_lifecycles_the_unsound_one_lacks() {
     assert!(lifecycle_enums(&program(UNSOUND)).is_empty());
 
     let machines = lifecycle_state_machines(&program(SOUND));
-    assert_eq!(machines.len(), 2, "one state machine per declared lifecycle");
+    assert_eq!(
+        machines.len(),
+        2,
+        "one state machine per declared lifecycle"
+    );
     assert!(machines.iter().all(|m| !m.transitions.is_empty()));
 }
 

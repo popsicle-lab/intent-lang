@@ -117,7 +117,12 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
             .foreign
             .iter()
             .filter(|f| f.kind != SymbolKind::Function)
-            .map(|f| (f.canonical.as_str(), (crate::display(&f.module), f.name.as_str())))
+            .map(|f| {
+                (
+                    f.canonical.as_str(),
+                    (crate::display(&f.module), f.name.as_str()),
+                )
+            })
             .collect(),
     };
     // Own declarations as written, paired with their resolved form.
@@ -180,7 +185,9 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
         .filter_map(|d| key(&d.node).map(|k| (k, &d.node)))
         .collect();
     for w in &written {
-        let c = key(&w.node).and_then(|k| by_key.get(&k).copied()).unwrap_or(&w.node);
+        let c = key(&w.node)
+            .and_then(|k| by_key.get(&k).copied())
+            .unwrap_or(&w.node);
         match (&w.node, c) {
             (Declaration::Type(t), Declaration::Type(ct)) => out.types.push(json!({
                 "name": t.name,

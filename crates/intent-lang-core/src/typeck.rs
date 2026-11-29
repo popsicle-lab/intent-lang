@@ -249,8 +249,9 @@ fn check_example(env: &mut TypeEnv, ex: &ExampleDecl, span: &Span) {
             env.errors.push(Diagnostic {
                 level: DiagLevel::Warning,
                 code: "W0012".to_string(),
-                message: "example `expect` paths should be primed (post-state), e.g. `sender.balance'`"
-                    .to_string(),
+                message:
+                    "example `expect` paths should be primed (post-state), e.g. `sender.balance'`"
+                        .to_string(),
                 span: b.path.span.clone(),
                 notes: Vec::new(),
             });
@@ -323,8 +324,7 @@ fn check_intent(env: &mut TypeEnv, intent: &IntentDecl, prog: &Program) {
 
         // D7: warn the author when a clause cannot become an executable
         // acceptance check (quantifiers → manual checklist item).
-        if crate::analysis::expr_executability(prog, expr)
-            == crate::analysis::Executability::Manual
+        if crate::analysis::expr_executability(prog, expr) == crate::analysis::Executability::Manual
         {
             env.errors.push(Diagnostic {
                 level: DiagLevel::Warning,
@@ -359,10 +359,8 @@ fn check_intent(env: &mut TypeEnv, intent: &IntentDecl, prog: &Program) {
     // clauses must be inside it. Invariants are proof obligations, not
     // effect declarations — their primes don't count as modifications.
     if let Some(ModifiesSpec::Paths(paths)) = &intent.modifies {
-        let declared: std::collections::BTreeSet<String> = paths
-            .iter()
-            .filter_map(|p| flatten_path(&p.node))
-            .collect();
+        let declared: std::collections::BTreeSet<String> =
+            paths.iter().filter_map(|p| flatten_path(&p.node)).collect();
         for clause in &intent.clauses {
             if clause.node.kind != ClauseKind::Ensure {
                 continue;

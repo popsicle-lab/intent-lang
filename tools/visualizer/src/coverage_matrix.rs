@@ -4,7 +4,6 @@
 /// - Multi-dimensional test coverage matrices
 /// - Covered vs. uncovered combinations
 /// - Statistics about coverage completeness
-
 use intent_lang_syntax::ast::*;
 use serde::{Deserialize, Serialize};
 
@@ -63,7 +62,8 @@ fn build_matrix_from_coverage(coverage: &CoverageDecl) -> CoverageMatrix {
     let mut dimensions = Vec::new();
 
     for dim in &coverage.dimensions {
-        let values: Vec<String> = dim.values
+        let values: Vec<String> = dim
+            .values
             .iter()
             .map(|v| format_expr_simple(&v.node))
             .collect();
@@ -75,10 +75,7 @@ fn build_matrix_from_coverage(coverage: &CoverageDecl) -> CoverageMatrix {
     }
 
     // Calculate total combinations
-    let total_combinations: usize = dimensions
-        .iter()
-        .map(|d| d.values.len())
-        .product();
+    let total_combinations: usize = dimensions.iter().map(|d| d.values.len()).product();
 
     let stats = Some(CoverageStats {
         total_combinations,
@@ -138,7 +135,10 @@ fn cartesian(dims: &[Dimension]) -> Vec<Vec<(usize, String)>> {
 pub fn render_html_grid(matrix: &CoverageMatrix, idx: usize) -> String {
     use crate::{html_escape, html_escape_attr};
 
-    let mut html = format!("<div class=\"coverage-block\">\n<h3>{}</h3>\n", html_escape(&matrix.name));
+    let mut html = format!(
+        "<div class=\"coverage-block\">\n<h3>{}</h3>\n",
+        html_escape(&matrix.name)
+    );
 
     if matrix.dimensions.is_empty() {
         html.push_str("<p class=\"muted\">未定义维度</p></div>\n");
@@ -192,7 +192,11 @@ pub fn render_html_grid(matrix: &CoverageMatrix, idx: usize) -> String {
             .map(|(di, v)| format!("{di}:{}", html_escape_attr(v)))
             .collect::<Vec<_>>()
             .join("|");
-        let style = if ci == 0 { "" } else { " style=\"display:none\"" };
+        let style = if ci == 0 {
+            ""
+        } else {
+            " style=\"display:none\""
+        };
         html.push_str(&format!(
             "<table class=\"coverage-grid\" data-cov=\"{idx}\" data-combo=\"{combo_key}\"{style}>\n<thead><tr><th></th>"
         ));

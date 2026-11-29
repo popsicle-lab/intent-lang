@@ -188,7 +188,14 @@ pub fn check_structure_with(
         };
         for enum_name in lifecycle_enums(&own) {
             let span = enum_span(program, &enum_name).unwrap_or(Span::new(0, 0));
-            check_lifecycle(program, &enum_name, span, soft, &mut diags, &mut summary.lifecycle);
+            check_lifecycle(
+                program,
+                &enum_name,
+                span,
+                soft,
+                &mut diags,
+                &mut summary.lifecycle,
+            );
         }
     }
 
@@ -288,23 +295,24 @@ fn lifecycle_diags(
         diags.push(Diagnostic {
             level: soft,
             code: "S0008".to_string(),
-            message: format!("`{enum_name}` has {} entry points: {entries}", report.creation_targets.len()),
+            message: format!(
+                "`{enum_name}` has {} entry points: {entries}",
+                report.creation_targets.len()
+            ),
             span: span.clone(),
-            notes: vec![
-                format!(
-                    "these intents set `{enum_name}` without requiring a source state: \
+            notes: vec![format!(
+                "these intents set `{enum_name}` without requiring a source state: \
                      {}. Usually one of them means \"continue from the previous phase\" \
                      but tests a boolean flag instead of the phase itself, which cuts \
                      the chain and makes the unreachable-state check vacuous. If the \
                      lifecycle genuinely has several entry points — an entity created \
                      either by signup or by import — this finding is noise",
-                    sm.creation
-                        .iter()
-                        .map(|c| c.label.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ],
+                sm.creation
+                    .iter()
+                    .map(|c| c.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )],
         });
     }
 
@@ -511,7 +519,10 @@ mod tests {
         "#;
         let (diags, summary) = check_structure(&parse(src), true);
         assert!(diags.is_empty(), "got: {diags:?}");
-        assert!(summary.lifecycle.lifecycles_with_multiple_entries.is_empty());
+        assert!(summary
+            .lifecycle
+            .lifecycles_with_multiple_entries
+            .is_empty());
     }
 
     #[test]
@@ -525,7 +536,10 @@ mod tests {
             intent Promised(a: A) { ensure a.x' == a.x + 2 }
         "#;
         let (diags, summary) = check_structure(&parse(src), true);
-        assert_eq!(summary.intents_without_example, vec!["Promised".to_string()]);
+        assert_eq!(
+            summary.intents_without_example,
+            vec!["Promised".to_string()]
+        );
         assert!(
             diags.iter().all(|d| !d.message.contains("Legacy")),
             "an @asis intent records existing behaviour; its examples come from \

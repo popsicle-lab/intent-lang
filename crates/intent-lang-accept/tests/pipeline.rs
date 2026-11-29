@@ -10,7 +10,10 @@ fn demo_dir() -> &'static Path {
     Path::new("../../examples/acceptance")
 }
 
-fn load_demo() -> (intent_lang_syntax::ast::Program, intent_lang_accept::binding::Binding) {
+fn load_demo() -> (
+    intent_lang_syntax::ast::Program,
+    intent_lang_accept::binding::Binding,
+) {
     let src = std::fs::read_to_string(demo_dir().join("transfer.intent")).unwrap();
     let prog = parse(&src).unwrap();
     let binding = load_binding(&demo_dir().join("transfer.intent.bind.toml")).unwrap();
@@ -30,22 +33,39 @@ fn binding_parses_and_validates() {
 #[test]
 fn codegen_embeds_clause_ids_and_covers_scenarios() {
     let (prog, binding) = load_demo();
-    let gen = generate(&prog, &binding, "transfer.intent", "b.toml", ".");
+    let gen = generate(
+        &prog,
+        &binding,
+        "transfer.intent",
+        "b.toml",
+        &[".".to_string()],
+    );
 
     // Clause IDs must be embedded in assert messages (D9).
-    assert!(gen.pytest_code.contains("clause TransferSafe/debit violated"));
-    assert!(gen.pytest_code.contains("clause TransferSafe/credit violated"));
+    assert!(gen
+        .pytest_code
+        .contains("clause TransferSafe/debit violated"));
+    assert!(gen
+        .pytest_code
+        .contains("clause TransferSafe/credit violated"));
     // Frame assertion (D2).
     assert!(gen.pytest_code.contains("TransferSafe/frame"));
     // Reject tests for all three `else reject` requires (D3).
-    assert!(gen.pytest_code.contains("pytest.raises(bank_demo.TransferError)"));
-    let reject_tests = gen
-        .manifest
-        .tests
-        .iter()
-        .filter(|t| t.expect_reject)
-        .count();
-    assert_eq!(reject_tests, 3, "one reject test per `else reject` require");
+    assert!(gen
+        .pytest_code
+        .contains("pytest.raises(bank_demo.TransferError)"));
+    // One reject test per condition: `active` is `sender.active && receiver.active`,
+    // so it gets two (sender inactive, receiver inactive).
+    let rejects_for = |id: &str| {
+        gen.manifest
+            .tests
+            .iter()
+            .filter(|t| t.expect_reject && t.clause_ids.iter().any(|c| c == id))
+            .count()
+    };
+    assert_eq!(rejects_for("TransferSafe/positive"), 1);
+    assert_eq!(rejects_for("TransferSafe/funds"), 1);
+    assert_eq!(rejects_for("TransferSafe/active"), 2);
     // Example tests come first (D5).
     assert!(gen.manifest.tests[0].scenario.starts_with("example"));
     // Goal rollup input present (D9).
@@ -54,13 +74,23 @@ fn codegen_embeds_clause_ids_and_covers_scenarios() {
         .goal_clauses
         .contains_key("转账绝不能凭空创造或销毁资金"));
     // No manual items in this fully-bound, quantifier-free demo.
-    assert!(gen.manifest.manual_items.is_empty(), "{:?}", gen.manifest.manual_items);
+    assert!(
+        gen.manifest.manual_items.is_empty(),
+        "{:?}",
+        gen.manifest.manual_items
+    );
 }
 
 #[test]
 fn report_attributes_failure_to_blamed_clause_only() {
     let (prog, binding) = load_demo();
-    let gen = generate(&prog, &binding, "transfer.intent", "b.toml", ".");
+    let gen = generate(
+        &prog,
+        &binding,
+        "transfer.intent",
+        "b.toml",
+        &[".".to_string()],
+    );
 
     // Simulate: happy test failed at the debit assert.
     let results: Vec<TestResult> = gen
@@ -139,7 +169,7 @@ fn seeded_bug_is_attributed_to_debit_clause() {
         &binding,
         "transfer.intent",
         "b.toml",
-        &source_dir.to_string_lossy(),
+        &[source_dir.to_string_lossy().into_owned()],
     );
 
     let out = std::env::temp_dir().join("intent-accept-selftest");
@@ -156,7 +186,11 @@ fn seeded_bug_is_attributed_to_debit_clause() {
         .current_dir(&out)
         .output()
         .unwrap();
-    assert_eq!(status.status.code(), Some(1), "pytest should report failures");
+    assert_eq!(
+        status.status.code(),
+        Some(1),
+        "pytest should report failures"
+    );
 
     let xml = std::fs::read_to_string(&junit).unwrap();
     let results = parse_junit(&xml);
@@ -167,9 +201,16 @@ fn seeded_bug_is_attributed_to_debit_clause() {
         .iter()
         .find(|c| c.id == "TransferSafe/debit")
         .expect("debit clause in report");
-    assert_eq!(debit.status, "failed", "bug must be attributed to TransferSafe/debit");
+    assert_eq!(
+        debit.status, "failed",
+        "bug must be attributed to TransferSafe/debit"
+    );
     assert!(
-        debit.detail.as_ref().unwrap().contains("TransferSafe/debit"),
+        debit
+            .detail
+            .as_ref()
+            .unwrap()
+            .contains("TransferSafe/debit"),
         "failure detail should carry the clause ID"
     );
     // credit is only reached after debit passes → honest `blocked`, not green.
@@ -187,7 +228,10 @@ fn seeded_bug_is_attributed_to_debit_clause() {
 fn binding_check_finds_dead_entries_and_unbound_intents() {
     use intent_lang_accept::check::check_binding;
     let (prog, mut binding) = load_demo();
-    assert!(check_binding(&prog, &binding, true).ok, "the demo binding is clean");
+    assert!(
+        check_binding(&prog, &binding, true).ok,
+        "the demo binding is clean"
+    );
 
     let extra: intent_lang_accept::binding::Binding = toml::from_str(
         r#"
@@ -223,4 +267,46 @@ fn binding_check_finds_dead_entries_and_unbound_intents() {
     let codes: Vec<&str> = r.findings.iter().map(|f| f.code).collect();
     assert_eq!(codes, vec!["B0001", "B0005"], "{:#?}", r.findings);
     assert!(!r.ok);
+}
+
+/// The wiring module usually sits next to the binding, not the requirements:
+/// the binding's directory must be on sys.path, ahead of the intent file's.
+#[test]
+fn binding_directory_takes_precedence_on_sys_path() {
+    let (prog, binding) = load_demo();
+    let gen = generate(
+        &prog,
+        &binding,
+        "transfer.intent",
+        "b.toml",
+        &["/w/bind".to_string(), "/w/req".to_string()],
+    );
+    let at = |d: &str| {
+        gen.pytest_code
+            .find(&format!("sys.path.insert(0, {d:?})"))
+            .expect(d)
+    };
+    // Inserted last at index 0 = highest precedence.
+    assert!(at("/w/req") < at("/w/bind"), "{}", &gen.pytest_code[..400]);
+}
+
+/// `accept run --out <relative>` ran pytest inside the output directory with
+/// the relative path, so pytest looked for out/out/test_acceptance.py.
+#[test]
+fn run_pytest_accepts_relative_paths() {
+    if !pytest_available() {
+        assert!(
+            std::env::var_os("INTENT_REQUIRE_PYTEST").is_none(),
+            "INTENT_REQUIRE_PYTEST is set but python3 -m pytest is unavailable"
+        );
+        eprintln!("skipping: python3/pytest not available");
+        return;
+    }
+    let rel = std::path::PathBuf::from(format!("target/rel-out-{}", std::process::id()));
+    std::fs::create_dir_all(&rel).unwrap();
+    std::fs::write(rel.join("test_ok.py"), "def test_ok():\n    assert True\n").unwrap();
+    let xml =
+        intent_lang_accept::report::run_pytest(&rel.join("test_ok.py"), &rel).expect("pytest runs");
+    assert!(xml.contains("testcase"), "{xml}");
+    let _ = std::fs::remove_dir_all(&rel);
 }

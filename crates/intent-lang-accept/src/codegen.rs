@@ -233,9 +233,10 @@ pub fn generate(
     binding: &Binding,
     intent_file: &str,
     binding_file: &str,
-    // Directory added to sys.path so the target module resolves —
-    // by convention the intent file's directory.
-    source_dir: &str,
+    // Directories put on sys.path, highest precedence first, so the target
+    // module resolves: the binding file's directory (where the wiring lives),
+    // then the intent file's.
+    module_dirs: &[String],
 ) -> GenOutput {
     let index = clause_index(prog);
     let witnesses = program_witnesses(prog);
@@ -265,9 +266,13 @@ pub fn generate(
          # Binding: {binding_file}\n\
          # Assertions are mechanical translations of requirement clauses;\n\
          # each assert message carries the stable clause ID it checks.\n\
-         import sys\n\
-         sys.path.insert(0, {source_dir:?})\n\
-         import pytest\n\
+         import sys\n",
+    ));
+    for dir in module_dirs.iter().rev() {
+        code.push_str(&format!("sys.path.insert(0, {dir:?})\n"));
+    }
+    code.push_str(&format!(
+        "import pytest\n\
          import {target}\n\n",
         target = binding.meta.target
     ));

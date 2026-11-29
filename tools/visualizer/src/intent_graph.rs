@@ -4,7 +4,6 @@
 /// - Intent declarations and their clauses
 /// - Data flow between intents (via shared types)
 /// - State transitions (primed variables)
-
 use intent_lang_syntax::ast::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -62,17 +61,16 @@ pub fn build_intent_graph(program: &Program) -> IntentGraph {
                 }
             }
 
-            let params: Vec<String> = intent.params
+            let params: Vec<String> = intent
+                .params
                 .iter()
                 .map(|p| format!("{}: {}", p.name, p.ty))
                 .collect();
 
             intent_params.insert(intent.name.clone(), params.clone());
 
-            let annotations: Vec<String> = intent.annotations
-                .iter()
-                .map(|a| a.name.clone())
-                .collect();
+            let annotations: Vec<String> =
+                intent.annotations.iter().map(|a| a.name.clone()).collect();
 
             nodes.push(IntentNode {
                 id: intent.name.clone(),
@@ -94,9 +92,7 @@ pub fn build_intent_graph(program: &Program) -> IntentGraph {
                 .iter()
                 .filter_map(|p| {
                     // Extract type from "name: Type" format
-                    p.split(':')
-                        .nth(1)
-                        .map(|t| t.trim().to_string())
+                    p.split(':').nth(1).map(|t| t.trim().to_string())
                 })
                 .collect();
             (intent.clone(), param_types)
@@ -140,7 +136,8 @@ fn build_intent_verification_flow(intent: &IntentDecl) -> VerificationFlow {
     let mut steps = Vec::new();
 
     // Step 1: Collect preconditions
-    let requires: Vec<String> = intent.clauses
+    let requires: Vec<String> = intent
+        .clauses
         .iter()
         .filter_map(|c| match c.node.kind {
             ClauseKind::Require => Some(format_expr(&c.node.expr.node)),
@@ -156,7 +153,8 @@ fn build_intent_verification_flow(intent: &IntentDecl) -> VerificationFlow {
     }
 
     // Step 2: Collect invariants
-    let invariants: Vec<String> = intent.clauses
+    let invariants: Vec<String> = intent
+        .clauses
         .iter()
         .filter_map(|c| match c.node.kind {
             ClauseKind::Invariant => Some(format_expr(&c.node.expr.node)),
@@ -172,7 +170,8 @@ fn build_intent_verification_flow(intent: &IntentDecl) -> VerificationFlow {
     }
 
     // Step 3: Collect postconditions
-    let ensures: Vec<String> = intent.clauses
+    let ensures: Vec<String> = intent
+        .clauses
         .iter()
         .filter_map(|c| match c.node.kind {
             ClauseKind::Ensure => Some(format_expr(&c.node.expr.node)),
@@ -190,9 +189,7 @@ fn build_intent_verification_flow(intent: &IntentDecl) -> VerificationFlow {
     // Step 4: Verification condition
     steps.push(VerificationStep {
         label: "Verification Condition".to_string(),
-        content: vec![
-            "require ∧ invariant → ensure ∧ invariant'".to_string(),
-        ],
+        content: vec!["require ∧ invariant → ensure ∧ invariant'".to_string()],
     });
 
     VerificationFlow {
@@ -225,7 +222,12 @@ fn format_expr(expr: &Expr) -> String {
             format!("{}.{}", format_expr(&obj.node), field)
         }
         Expr::BinOp(left, op, right) => {
-            format!("{} {} {}", format_expr(&left.node), op, format_expr(&right.node))
+            format!(
+                "{} {} {}",
+                format_expr(&left.node),
+                op,
+                format_expr(&right.node)
+            )
         }
         Expr::UnaryOp(op, operand) => {
             let op_str = match op {
@@ -235,28 +237,38 @@ fn format_expr(expr: &Expr) -> String {
             format!("{}{}", op_str, format_expr(&operand.node))
         }
         Expr::Call(name, args) => {
-            let arg_strs: Vec<String> = args.iter()
-                .map(|a| format_expr(&a.node))
-                .collect();
+            let arg_strs: Vec<String> = args.iter().map(|a| format_expr(&a.node)).collect();
             format!("{}({})", name, arg_strs.join(", "))
         }
         Expr::Forall(vars, body) => {
-            let var_strs: Vec<String> = vars.iter()
+            let var_strs: Vec<String> = vars
+                .iter()
                 .map(|v| format!("{}: {}", v.name, v.ty))
                 .collect();
-            format!("forall {}, {}", var_strs.join(", "), format_expr(&body.node))
+            format!(
+                "forall {}, {}",
+                var_strs.join(", "),
+                format_expr(&body.node)
+            )
         }
         Expr::Exists(vars, body) => {
-            let var_strs: Vec<String> = vars.iter()
+            let var_strs: Vec<String> = vars
+                .iter()
                 .map(|v| format!("{}: {}", v.name, v.ty))
                 .collect();
-            format!("exists {}, {}", var_strs.join(", "), format_expr(&body.node))
+            format!(
+                "exists {}, {}",
+                var_strs.join(", "),
+                format_expr(&body.node)
+            )
         }
         Expr::IfThenElse(cond, then_br, else_br) => {
-            format!("if {} then {} else {}",
+            format!(
+                "if {} then {} else {}",
                 format_expr(&cond.node),
                 format_expr(&then_br.node),
-                format_expr(&else_br.node))
+                format_expr(&else_br.node)
+            )
         }
         Expr::Paren(inner) => format!("({})", format_expr(&inner.node)),
         Expr::Index(arr, idx) => {

@@ -38,7 +38,9 @@ pub struct FlowNode {
 pub enum FlowNodeKind {
     Start,
     /// A process box; `conflict` marks a structurally self-contradictory op.
-    Operation { conflict: bool },
+    Operation {
+        conflict: bool,
+    },
     /// A state with ≥2 outgoing operations → rendered as a decision diamond.
     Decision,
     /// A state with a single outgoing operation → pass-through node.

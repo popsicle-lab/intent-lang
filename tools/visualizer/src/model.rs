@@ -80,14 +80,15 @@ pub struct DocModel {
 
 fn line_of(source: &str, byte_offset: usize) -> usize {
     let end = byte_offset.min(source.len());
-    source.as_bytes()[..end].iter().filter(|&&b| b == b'\n').count() + 1
+    source.as_bytes()[..end]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+        + 1
 }
 
 fn slice<'a>(source: &'a str, span: &Span) -> &'a str {
-    source
-        .get(span.start..span.end)
-        .unwrap_or("")
-        .trim()
+    source.get(span.start..span.end).unwrap_or("").trim()
 }
 
 fn kind_label(kind: GoalKind) -> &'static str {
@@ -119,7 +120,9 @@ pub fn build_doc_model(program: &Program, source: &str) -> DocModel {
     // claim them via `realized_by`.
     let mut goal_refs_by_realizer: BTreeMap<&str, Vec<GoalRef>> = BTreeMap::new();
     for decl in &program.declarations {
-        let Declaration::Goal(g) = &decl.node else { continue };
+        let Declaration::Goal(g) = &decl.node else {
+            continue;
+        };
         let mark = goal_mark(g);
         let kind = mark.as_ref().map(|m| kind_label(m.kind));
         let group = mark.as_ref().and_then(|m| m.group.clone());
@@ -129,16 +132,22 @@ pub fn build_doc_model(program: &Program, source: &str) -> DocModel {
             .iter()
             .map(|name| RealizerRef {
                 name: name.clone(),
-                kind: realizer_kind.get(name.as_str()).copied().unwrap_or("unknown"),
+                kind: realizer_kind
+                    .get(name.as_str())
+                    .copied()
+                    .unwrap_or("unknown"),
             })
             .collect();
 
         for name in &g.realized_by {
-            goal_refs_by_realizer.entry(name.as_str()).or_default().push(GoalRef {
-                name: g.name.clone(),
-                kind,
-                group: group.clone(),
-            });
+            goal_refs_by_realizer
+                .entry(name.as_str())
+                .or_default()
+                .push(GoalRef {
+                    name: g.name.clone(),
+                    kind,
+                    group: group.clone(),
+                });
         }
 
         model.goals.insert(
@@ -168,9 +177,10 @@ pub fn build_doc_model(program: &Program, source: &str) -> DocModel {
                 let modifies = match &i.modifies {
                     None => Vec::new(),
                     Some(ModifiesSpec::Wildcard) => vec!["*".to_string()],
-                    Some(ModifiesSpec::Paths(paths)) => {
-                        paths.iter().map(|p| slice(source, &p.span).to_string()).collect()
-                    }
+                    Some(ModifiesSpec::Paths(paths)) => paths
+                        .iter()
+                        .map(|p| slice(source, &p.span).to_string())
+                        .collect(),
                 };
                 let clauses = i
                     .clauses
@@ -191,12 +201,18 @@ pub fn build_doc_model(program: &Program, source: &str) -> DocModel {
                         params,
                         modifies,
                         clauses,
-                        goals: goal_refs_by_realizer.remove(i.name.as_str()).unwrap_or_default(),
+                        goals: goal_refs_by_realizer
+                            .remove(i.name.as_str())
+                            .unwrap_or_default(),
                     },
                 );
             }
             Declaration::Safety(s) => {
-                let params = s.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect();
+                let params = s
+                    .params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.name, p.ty))
+                    .collect();
                 let invariants = s
                     .invariants
                     .iter()
@@ -209,7 +225,9 @@ pub fn build_doc_model(program: &Program, source: &str) -> DocModel {
                         line: line_of(source, decl.span.start),
                         params,
                         invariants,
-                        goals: goal_refs_by_realizer.remove(s.name.as_str()).unwrap_or_default(),
+                        goals: goal_refs_by_realizer
+                            .remove(s.name.as_str())
+                            .unwrap_or_default(),
                     },
                 );
             }
@@ -263,8 +281,14 @@ intent Op(a: A) {
         let op = model.intents.get("Op").expect("Op present");
         assert_eq!(op.doc.as_deref(), Some("bumps x"));
         assert_eq!(op.modifies, vec!["a.x".to_string()]);
-        assert!(op.clauses.iter().any(|c| c.kind == "require" && c.text.contains("a.x > 0")));
-        assert!(op.clauses.iter().any(|c| c.kind == "ensure" && c.text.contains("a.x' == a.x + 1")));
+        assert!(op
+            .clauses
+            .iter()
+            .any(|c| c.kind == "require" && c.text.contains("a.x > 0")));
+        assert!(op
+            .clauses
+            .iter()
+            .any(|c| c.kind == "ensure" && c.text.contains("a.x' == a.x + 1")));
         assert!(op.line > 0);
         assert_eq!(op.goals.len(), 1);
         assert_eq!(op.goals[0].name, "cap");
@@ -286,7 +310,13 @@ intent Op(a: A) {
         assert_eq!(cap.group.as_deref(), Some("g"));
         assert_eq!(cap.rationale.as_deref(), Some("why"));
         assert_eq!(cap.realized_by.len(), 2);
-        assert!(cap.realized_by.iter().any(|r| r.name == "Op" && r.kind == "intent"));
-        assert!(cap.realized_by.iter().any(|r| r.name == "Rule" && r.kind == "safety"));
+        assert!(cap
+            .realized_by
+            .iter()
+            .any(|r| r.name == "Op" && r.kind == "intent"));
+        assert!(cap
+            .realized_by
+            .iter()
+            .any(|r| r.name == "Rule" && r.kind == "safety"));
     }
 }

@@ -15,12 +15,23 @@ pub trait MermaidRenderable {
 pub(crate) fn sanitize_id(raw: &str) -> String {
     let mut out: String = raw
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     // A Mermaid id must not start with a digit or be empty.
     if out.is_empty() {
         out.push('_');
-    } else if out.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+    } else if out
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false)
+    {
         out.insert(0, '_');
     }
     out
@@ -63,14 +74,21 @@ impl MermaidRenderable for StateMachine {
             .collect();
         for s in &self.initial_states {
             match creation_label.get(s.as_str()) {
-                Some(label) => output.push_str(&format!("    [*] --> {s}: {}\n", mark_label(label))),
+                Some(label) => {
+                    output.push_str(&format!("    [*] --> {s}: {}\n", mark_label(label)))
+                }
                 None => output.push_str(&format!("    [*] --> {s}\n")),
             }
         }
 
         // Transitions.
         for t in &self.transitions {
-            output.push_str(&format!("    {} --> {}: {}\n", t.from, t.to, mark_label(&t.label)));
+            output.push_str(&format!(
+                "    {} --> {}: {}\n",
+                t.from,
+                t.to,
+                mark_label(&t.label)
+            ));
         }
 
         // Terminal edges (targets that are never sources, excluding pure
@@ -94,10 +112,7 @@ impl MermaidRenderable for StateMachine {
             if let Some(anchor) = anchor {
                 used_anchors.insert(anchor);
                 output.push_str(&format!("    note right of {anchor}\n"));
-                output.push_str(&format!(
-                    "        ⚠ V0020 自相矛盾: {}\n",
-                    c.intent
-                ));
+                output.push_str(&format!("        ⚠ V0020 自相矛盾: {}\n", c.intent));
                 output.push_str(&format!(
                     "        无条件同时要求 status' == {}\n",
                     c.targets.join(" 且 status' == ")
@@ -157,10 +172,7 @@ impl MermaidRenderable for GoalGraph {
             }
         } else {
             for (i, cluster) in self.clusters.iter().enumerate() {
-                output.push_str(&format!(
-                    "    subgraph cluster{i}[\"{}\"]\n",
-                    cluster.title
-                ));
+                output.push_str(&format!("    subgraph cluster{i}[\"{}\"]\n", cluster.title));
                 for id in &cluster.node_ids {
                     if let Some(node) = node_by_id.get(id.as_str()) {
                         render_node(&mut output, node, "        ");
@@ -189,8 +201,11 @@ impl MermaidRenderable for GoalGraph {
         }
 
         // Styling — capability (positive/green) vs guardrail (amber) split.
-        output.push_str("\n    classDef capabilityNode fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px\n");
-        output.push_str("    classDef guardrailNode fill:#fff3e0,stroke:#e65100,stroke-width:2px\n");
+        output.push_str(
+            "\n    classDef capabilityNode fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px\n",
+        );
+        output
+            .push_str("    classDef guardrailNode fill:#fff3e0,stroke:#e65100,stroke-width:2px\n");
         output.push_str("    classDef goalNode fill:#e1f5ff,stroke:#01579b,stroke-width:2px\n");
         output.push_str("    classDef safetyNode fill:#fbe9e7,stroke:#bf360c,stroke-width:1px\n");
         output.push_str("    classDef intentNode fill:#f3e5f5,stroke:#4a148c,stroke-width:2px\n");
@@ -267,9 +282,7 @@ impl MermaidRenderable for CoverageMatrix {
         if let Some(stats) = &self.stats {
             output.push_str(&format!(
                 "\n    Stats[\"Total: {} | Covered: {} | Missing: {}\"]\n",
-                stats.total_combinations,
-                stats.covered_combinations,
-                stats.missing_combinations
+                stats.total_combinations, stats.covered_combinations, stats.missing_combinations
             ));
             output.push_str("    Coverage --> Stats\n");
         }

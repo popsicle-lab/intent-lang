@@ -251,9 +251,7 @@ pub fn expr_executability(prog: &Program, e: &Spanned<Expr>) -> Executability {
                 }
                 // Look through pure-function bodies.
                 prog.declarations.iter().any(|d| match &d.node {
-                    Declaration::Function(f) if &f.name == name => {
-                        has_quantifier(prog, &f.body)
-                    }
+                    Declaration::Function(f) if &f.name == name => has_quantifier(prog, &f.body),
                     // Calls to intents (in theorems) or unknown imports:
                     // conservatively manual.
                     Declaration::Intent(i) if &i.name == name => true,
@@ -356,10 +354,8 @@ pub fn testspec(prog: &Program) -> TestSpec {
             let requires = clauses_of("require");
             let ensures = clauses_of("ensure");
 
-            let all_machine = |cs: &[&ClauseInfo]| {
-                cs.iter()
-                    .all(|c| c.executability == Executability::Machine)
-            };
+            let all_machine =
+                |cs: &[&ClauseInfo]| cs.iter().all(|c| c.executability == Executability::Machine);
 
             // Happy path: all requires hold; expect all ensures hold.
             scenarios.push(ScenarioRow {

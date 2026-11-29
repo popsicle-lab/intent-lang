@@ -71,7 +71,10 @@ fn reverse_name_map(prog: &Program, intent: &IntentDecl) -> BTreeMap<String, Str
         match struct_fields {
             Some(fields) => {
                 for f in fields {
-                    map.insert(format!("{}_{}", p.name, f.name), format!("{}.{}", p.name, f.name));
+                    map.insert(
+                        format!("{}_{}", p.name, f.name),
+                        format!("{}.{}", p.name, f.name),
+                    );
                 }
             }
             None => {
@@ -126,9 +129,8 @@ fn tighten_to_equality(e: &Spanned<Expr>) -> Option<Spanned<Expr>> {
             }
             None
         }
-        Expr::Paren(inner) => tighten_to_equality(inner).map(|ne| {
-            Spanned::new(Expr::Paren(Box::new(ne)), e.span.clone())
-        }),
+        Expr::Paren(inner) => tighten_to_equality(inner)
+            .map(|ne| Spanned::new(Expr::Paren(Box::new(ne)), e.span.clone())),
         _ => None,
     }
 }
@@ -144,6 +146,51 @@ fn negate(e: &Spanned<Expr>) -> Spanned<Expr> {
         ),
         e.span.clone(),
     )
+}
+
+/// At most this many violation cases per `require` (plain negation included).
+const MAX_VIOLATION_CASES: usize = 8;
+
+fn and(l: Spanned<Expr>, r: Spanned<Expr>) -> Spanned<Expr> {
+    let span = l.span.clone();
+    Spanned::new(Expr::BinOp(Box::new(l), BinOp::And, Box::new(r)), span)
+}
+
+/// Formulas that each imply `!e`, one per way of falsifying a single atomic
+/// condition while the rest of the expression's structure is held true. A
+/// compound rule such as `a && b` yields `!a && b` and `a && !b`, so a reject
+/// test exists for every condition, not just the one a solver happens to pick.
+fn violation_cases(e: &Spanned<Expr>) -> Vec<Spanned<Expr>> {
+    let mut out = match &e.node {
+        Expr::Paren(inner) => violation_cases(inner),
+        Expr::BinOp(l, BinOp::And, r) => {
+            let mut v: Vec<_> = violation_cases(l)
+                .into_iter()
+                .map(|c| and(c, (**r).clone()))
+                .collect();
+            v.extend(
+                violation_cases(r)
+                    .into_iter()
+                    .map(|c| and((**l).clone(), c)),
+            );
+            // Both sides false: needed when this conjunction sits under `||`.
+            v.push(negate(e));
+            v
+        }
+        Expr::BinOp(l, BinOp::Or, r) => {
+            let (vl, vr) = (violation_cases(l), violation_cases(r));
+            vl.iter()
+                .flat_map(|a| vr.iter().map(move |b| and(a.clone(), b.clone())))
+                .collect()
+        }
+        Expr::BinOp(l, BinOp::Implies, r) => violation_cases(r)
+            .into_iter()
+            .map(|c| and((**l).clone(), c))
+            .collect(),
+        _ => vec![negate(e)],
+    };
+    out.truncate(MAX_VIOLATION_CASES);
+    out
 }
 
 /// Solve witnesses for every intent in the program.
@@ -259,39 +306,64 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
         }
 
         // ── Negative witnesses: violate each require ──────
+        // The plain negation first, then one case per atomic condition, so
+        // compound rules get a reject test for every way they can fail.
         for (info, req) in &requires {
-            let mut cs: Vec<Spanned<Expr>> = Vec::new();
-            cs.push(negate(req));
+            let mut base: Vec<Spanned<Expr>> = Vec::new();
             for (other_info, other) in &requires {
                 if other_info.id != info.id {
-                    cs.push(other.clone());
+                    base.push(other.clone());
                 }
             }
             // The pre-state must still be a valid world.
             for inv in &invariants {
-                cs.push(unprime_expr(inv));
+                base.push(unprime_expr(inv));
             }
-            match solve_constraints(&shell, prog, &cs) {
-                SatOutcome::Sat { model } => {
-                    let (values, _) = split_model(model, &names);
-                    scenarios.push(ScenarioWitness {
-                        label: format!("violates {}", info.id),
-                        kind: WitnessKind::ViolatesRequire,
-                        clause_ids: vec![info.id.clone()],
-                        expect_reject: info.else_reject,
-                        values,
-                        expected: BTreeMap::new(),
-                    });
-                }
-                SatOutcome::Unsat => unsolved.push(format!(
-                    "violates {}: unreachable (implied by other requires)",
-                    info.id
-                )),
-                SatOutcome::Unknown { reason } => {
-                    unsolved.push(format!("violates {}: {reason}", info.id))
-                }
-                SatOutcome::Error { message } => {
-                    unsolved.push(format!("violates {}: {message}", info.id))
+            let mut cases = vec![negate(req)];
+            cases.extend(violation_cases(req));
+            cases.truncate(MAX_VIOLATION_CASES + 1);
+            let mut seen: Vec<BTreeMap<String, String>> = Vec::new();
+            for (k, case) in cases.iter().enumerate() {
+                let mut cs = base.clone();
+                cs.push(case.clone());
+                match solve_constraints(&shell, prog, &cs) {
+                    SatOutcome::Sat { model } => {
+                        let (values, _) = split_model(model, &names);
+                        if seen.contains(&values) {
+                            continue;
+                        }
+                        seen.push(values.clone());
+                        let label = if seen.len() == 1 {
+                            format!("violates {}", info.id)
+                        } else {
+                            format!("violates {} case {}", info.id, seen.len())
+                        };
+                        scenarios.push(ScenarioWitness {
+                            label,
+                            kind: WitnessKind::ViolatesRequire,
+                            clause_ids: vec![info.id.clone()],
+                            expect_reject: info.else_reject,
+                            values,
+                            expected: BTreeMap::new(),
+                        });
+                    }
+                    // A single-condition case can be impossible under the
+                    // other requires (e.g. an enum with no third variant);
+                    // only the plain negation being unsat is worth reporting.
+                    SatOutcome::Unsat if k == 0 => {
+                        unsolved.push(format!(
+                            "violates {}: unreachable (implied by other requires)",
+                            info.id
+                        ));
+                        break;
+                    }
+                    SatOutcome::Unsat => {}
+                    SatOutcome::Unknown { reason } => {
+                        unsolved.push(format!("violates {}: {reason}", info.id))
+                    }
+                    SatOutcome::Error { message } => {
+                        unsolved.push(format!("violates {}: {message}", info.id))
+                    }
                 }
             }
         }

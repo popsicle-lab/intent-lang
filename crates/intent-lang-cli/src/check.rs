@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use intent_lang_core::analysis::{intent_lifecycle, Lifecycle};
 use intent_lang_core::program::{
-    check_program_level, discover, line_col, resolve_file, Loader, LoadError, ProgramStructure,
+    check_program_level, discover, line_col, resolve_file, LoadError, Loader, ProgramStructure,
     ResolvedFile,
 };
 use intent_lang_core::smt::{verify_vc, VerifyResult};
@@ -117,7 +117,6 @@ pub struct CheckOptions {
     pub extra_annotations: Vec<String>,
 }
 
-
 fn level_str(l: DiagLevel) -> &'static str {
     match l {
         DiagLevel::Error => "error",
@@ -177,7 +176,12 @@ fn failed_file(path: &Path, e: &LoadError) -> FileReport {
 
 /// Check one resolved file. `program_mode` leaves goal claims and lifecycles
 /// to the program-level pass.
-fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: OutputFormat) -> FileReport {
+fn check_file(
+    r: &ResolvedFile,
+    opts: &CheckOptions,
+    program_mode: bool,
+    fmt: OutputFormat,
+) -> FileReport {
     let mut report = FileReport {
         file: display(&r.path),
         imports: r
@@ -207,7 +211,10 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
             .filter(|d| !(program_mode && d.code == "W0010")),
     );
     let has_errors = diags.iter().any(|d| d.level == DiagLevel::Error);
-    report.diagnostics = diags.iter().map(|d| diag_json(d, &r.path, &r.source)).collect();
+    report.diagnostics = diags
+        .iter()
+        .map(|d| diag_json(d, &r.path, &r.source))
+        .collect();
     if has_errors {
         report.ok = false;
         return report;
@@ -225,9 +232,11 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
     if structure_diags.iter().any(|d| d.level == DiagLevel::Error) {
         report.ok = false;
     }
-    report
-        .diagnostics
-        .extend(structure_diags.iter().map(|d| diag_json(d, &r.path, &r.source)));
+    report.diagnostics.extend(
+        structure_diags
+            .iter()
+            .map(|d| diag_json(d, &r.path, &r.source)),
+    );
     report.structure = Some(structure);
 
     let lifecycles: std::collections::HashMap<String, Lifecycle> = prog
@@ -244,7 +253,10 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
             VcKind::Intent => "intent",
             VcKind::Theorem => "theorem",
         };
-        let lc = lifecycles.get(&vc.name).copied().unwrap_or(Lifecycle::Current);
+        let lc = lifecycles
+            .get(&vc.name)
+            .copied()
+            .unwrap_or(Lifecycle::Current);
         let push = |report: &mut FileReport, status: &str, detail: Option<String>| {
             report.results.push(ResultJson {
                 name: vc.name.clone(),
@@ -259,7 +271,11 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
             continue;
         }
         if matches!(fmt, OutputFormat::Text) && opts.show_safety && !vc.safety_rules.is_empty() {
-            println!("  {} applied safety rules for {}:", "ℹ️".blue(), vc.name.cyan());
+            println!(
+                "  {} applied safety rules for {}:",
+                "ℹ️".blue(),
+                vc.name.cyan()
+            );
             for rule in &vc.safety_rules {
                 println!("    - {}.invariant[{}]", rule.safety_name, rule.index);
             }
@@ -268,7 +284,12 @@ fn check_file(r: &ResolvedFile, opts: &CheckOptions, program_mode: bool, fmt: Ou
         if matches!(fmt, OutputFormat::Text) && opts.show_smt {
             let mut encoder = intent_lang_core::smt::SmtEncoder::new(prog);
             encoder.encode_vc(&vc, prog);
-            println!("  {} SMT for {}:\n{}\n", "🔍".blue(), vc.name.cyan(), encoder.get_output());
+            println!(
+                "  {} SMT for {}:\n{}\n",
+                "🔍".blue(),
+                vc.name.cyan(),
+                encoder.get_output()
+            );
         }
         if let Some(reason) = &vc.unsupported {
             push(&mut report, "skipped", Some(reason.clone()));
@@ -372,7 +393,11 @@ pub fn run(path: &Path, opts: CheckOptions, fmt: OutputFormat) -> bool {
         match discover(path) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("{} cannot read {}: {e}", "error:".red().bold(), path.display());
+                eprintln!(
+                    "{} cannot read {}: {e}",
+                    "error:".red().bold(),
+                    path.display()
+                );
                 std::process::exit(2);
             }
         }
@@ -409,7 +434,13 @@ pub fn run(path: &Path, opts: CheckOptions, fmt: OutputFormat) -> bool {
         ProgramReport {
             diagnostics: diags
                 .iter()
-                .map(|d| diag_json(&d.diagnostic, &d.file, sources.get(d.file.as_path()).copied().unwrap_or("")))
+                .map(|d| {
+                    diag_json(
+                        &d.diagnostic,
+                        &d.file,
+                        sources.get(d.file.as_path()).copied().unwrap_or(""),
+                    )
+                })
                 .collect(),
             structure,
         }
@@ -467,7 +498,10 @@ pub fn run(path: &Path, opts: CheckOptions, fmt: OutputFormat) -> bool {
 fn print_diag(d: &DiagJson) {
     let (icon, label) = match d.level.as_str() {
         "error" => ("❌".red().to_string(), "error".red().bold().to_string()),
-        "warning" => ("⚠️".yellow().to_string(), "warning".yellow().bold().to_string()),
+        "warning" => (
+            "⚠️".yellow().to_string(),
+            "warning".yellow().bold().to_string(),
+        ),
         _ => ("ℹ️".blue().to_string(), "info".blue().bold().to_string()),
     };
     eprintln!(
@@ -487,7 +521,13 @@ fn print_file(f: &FileReport) {
     for r in &f.results {
         let name = r.name.as_str();
         match r.status.as_str() {
-            "verified" => println!("  {} {} {} — {}", "✅".green(), r.kind, name.green().bold(), "verified".green()),
+            "verified" => println!(
+                "  {} {} {} — {}",
+                "✅".green(),
+                r.kind,
+                name.green().bold(),
+                "verified".green()
+            ),
             "asis-skipped" => println!(
                 "  {} {} {} — {} (legacy track; pass --include-asis to verify)",
                 "🟡".yellow(),
@@ -501,10 +541,21 @@ fn print_file(f: &FileReport) {
                 r.kind,
                 name.yellow().bold(),
                 r.status.yellow(),
-                r.detail.as_deref().unwrap_or("").lines().next().unwrap_or("")
+                r.detail
+                    .as_deref()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
             ),
             other => {
-                println!("  {} {} {} — {}", "❌".red(), r.kind, name.red().bold(), other.to_uppercase().red().bold());
+                println!(
+                    "  {} {} {} — {}",
+                    "❌".red(),
+                    r.kind,
+                    name.red().bold(),
+                    other.to_uppercase().red().bold()
+                );
                 if let Some(detail) = &r.detail {
                     for line in detail.lines().take(20) {
                         println!("       {line}");

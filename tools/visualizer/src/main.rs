@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
+use intent_lang_syntax::parser::Parser as IntentParser;
 use intent_lang_visualizer::{
     analyze_state_machine, build_state_machine, build_state_machine_for, html_generator,
     lifecycle_enums, render, render_all, OutputFormat as LibOutputFormat, VisKind,
 };
-use intent_lang_syntax::parser::Parser as IntentParser;
 
 #[derive(Parser)]
 #[command(name = "intent-lang-visualizer")]
@@ -239,8 +239,11 @@ fn generate_all_visualizations(
     let lifecycles = lifecycle_enums(program);
     if lifecycles.len() > 1 {
         for state_enum in &lifecycles {
-            let output =
-                intent_lang_visualizer::render_state_machine_of(program, state_enum, cli.format.into())?;
+            let output = intent_lang_visualizer::render_state_machine_of(
+                program,
+                state_enum,
+                cli.format.into(),
+            )?;
             let filename = format!(
                 "statemachine-{}.{}",
                 state_enum.to_lowercase(),

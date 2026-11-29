@@ -28,8 +28,7 @@ pub use coverage_matrix::{
 };
 pub use flowchart::{build_flowchart, Flowchart};
 pub use goal_graph::{
-    build_goal_graph, build_safety_network, Edge, EdgeType, GoalGraph, Node, NodeMetadata,
-    NodeType,
+    build_goal_graph, build_safety_network, Edge, EdgeType, GoalGraph, Node, NodeMetadata, NodeType,
 };
 pub use graphviz::{dot_to_svg, DotRenderable};
 pub use intent_graph::{
@@ -189,10 +188,7 @@ pub fn render_state_machine_of(
 /// the latter's two-bipartite-graph view was retired in favor of the
 /// goal-grouped safety-rule table on the interactive page; it remains
 /// available via `--type safety-network`).
-pub fn render_all(
-    program: &Program,
-    format: OutputFormat,
-) -> Result<Vec<(VisKind, String)>> {
+pub fn render_all(program: &Program, format: OutputFormat) -> Result<Vec<(VisKind, String)>> {
     let kinds = [
         VisKind::GoalGraph,
         VisKind::StateMachine,
@@ -223,7 +219,10 @@ pub fn unfence_mermaid(fenced: &str) -> String {
     fenced
         .trim()
         .strip_prefix("```mermaid\n")
-        .and_then(|body| body.strip_suffix("```\n").or_else(|| body.strip_suffix("```")))
+        .and_then(|body| {
+            body.strip_suffix("```\n")
+                .or_else(|| body.strip_suffix("```"))
+        })
         .unwrap_or(fenced)
         .trim_end()
         .to_string()
@@ -250,8 +249,8 @@ where
         OutputFormat::Mermaid => Ok(value.to_mermaid()),
         OutputFormat::MermaidRaw => Ok(unfence_mermaid(&value.to_mermaid())),
         OutputFormat::Json => value.to_json(),
-        OutputFormat::Dot | OutputFormat::Svg => {
-            Err(anyhow::anyhow!("{name} only supports Mermaid and JSON formats"))
-        }
+        OutputFormat::Dot | OutputFormat::Svg => Err(anyhow::anyhow!(
+            "{name} only supports Mermaid and JSON formats"
+        )),
     }
 }

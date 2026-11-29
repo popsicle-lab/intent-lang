@@ -371,9 +371,9 @@ impl<'src> Parser<'src> {
                 Some(Token::Modifies) => {
                     self.advance();
                     if modifies.is_some() {
-                        return Err(self.error(
-                            "duplicate `modifies` declaration in intent".to_string(),
-                        ));
+                        return Err(
+                            self.error("duplicate `modifies` declaration in intent".to_string())
+                        );
                     }
                     modifies = Some(self.parse_modifies_spec()?);
                     continue;
@@ -403,9 +403,8 @@ impl<'src> Parser<'src> {
             // D3: `require ... else reject` — business rule marker.
             let else_reject = if self.at(&Token::Else) {
                 if kind != ClauseKind::Require {
-                    return Err(self.error(
-                        "`else reject` is only allowed on `require` clauses".to_string(),
-                    ));
+                    return Err(self
+                        .error("`else reject` is only allowed on `require` clauses".to_string()));
                 }
                 self.advance();
                 self.expect(&Token::Reject)?;
@@ -455,8 +454,13 @@ impl<'src> Parser<'src> {
     /// D4: at a potential clause label? True iff current token is an
     /// identifier immediately followed by `:`.
     fn is_clause_label_ahead(&self) -> bool {
-        matches!(self.tokens.get(self.pos).map(|(t, _)| t), Some(Token::Ident(_)))
-            && matches!(self.tokens.get(self.pos + 1).map(|(t, _)| t), Some(Token::Colon))
+        matches!(
+            self.tokens.get(self.pos).map(|(t, _)| t),
+            Some(Token::Ident(_))
+        ) && matches!(
+            self.tokens.get(self.pos + 1).map(|(t, _)| t),
+            Some(Token::Colon)
+        )
     }
 
     // ── Safety ───────────────────────────────────────────

@@ -4,7 +4,6 @@
 /// - Goals at the top level
 /// - Safety rules, Intents, and Theorems that realize each goal
 /// - Cross-references between declarations
-
 use intent_lang_syntax::ast::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -74,10 +73,10 @@ pub struct Edge {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum EdgeType {
-    Realizes,      // Goal → Safety/Intent/Theorem
-    Validates,     // Theorem → Intent
-    Enforces,      // Safety → Intent
-    References,    // Generic reference
+    Realizes,   // Goal → Safety/Intent/Theorem
+    Validates,  // Theorem → Intent
+    Enforces,   // Safety → Intent
+    References, // Generic reference
 }
 
 /// Special cluster titles for nodes that don't map to a single theme group.
@@ -204,9 +203,9 @@ pub fn build_goal_graph(program: &Program) -> GoalGraph {
     let mut assigned: HashSet<String> = HashSet::new();
 
     let push_member = |order: &mut Vec<String>,
-                           members: &mut HashMap<String, Vec<String>>,
-                           title: String,
-                           id: String| {
+                       members: &mut HashMap<String, Vec<String>>,
+                       title: String,
+                       id: String| {
         if !order.contains(&title) {
             order.push(title.clone());
         }
@@ -234,7 +233,12 @@ pub fn build_goal_graph(program: &Program) -> GoalGraph {
                 .as_ref()
                 .and_then(|m| m.group.clone())
                 .unwrap_or_else(|| UNGROUPED_CLUSTER.to_string());
-            push_member(&mut cluster_order, &mut cluster_members, title, g.name.to_string());
+            push_member(
+                &mut cluster_order,
+                &mut cluster_members,
+                title,
+                g.name.to_string(),
+            );
         }
         for r in g.realized_by {
             if realizer_kind.contains_key(r.as_str()) {
@@ -297,14 +301,20 @@ pub fn build_goal_graph(program: &Program) -> GoalGraph {
         ordered
             .into_iter()
             .filter_map(|title| {
-                cluster_members.remove(&title).map(|node_ids| Cluster { title, node_ids })
+                cluster_members
+                    .remove(&title)
+                    .map(|node_ids| Cluster { title, node_ids })
             })
             .collect()
     } else {
         Vec::new()
     };
 
-    GoalGraph { nodes, edges, clusters }
+    GoalGraph {
+        nodes,
+        edges,
+        clusters,
+    }
 }
 
 pub fn build_safety_network(program: &Program) -> GoalGraph {
@@ -364,7 +374,11 @@ pub fn build_safety_network(program: &Program) -> GoalGraph {
         }
     }
 
-    GoalGraph { nodes, edges, clusters: Vec::new() }
+    GoalGraph {
+        nodes,
+        edges,
+        clusters: Vec::new(),
+    }
 }
 
 impl crate::GraphData for GoalGraph {
@@ -412,13 +426,17 @@ mod tests {
                 .unwrap_or_else(|| panic!("cluster {t} missing"))
         };
         // Shared referenced by two capability groups → shared cluster.
-        assert!(find(SHARED_CLUSTER).node_ids.contains(&"Shared".to_string()));
+        assert!(find(SHARED_CLUSTER)
+            .node_ids
+            .contains(&"Shared".to_string()));
         // Op1: one capability group (闭环) wins over guardrail reference.
         assert!(find("闭环").node_ids.contains(&"Op1".to_string()));
         // Op2 belongs to its only capability group.
         assert!(find("流转").node_ids.contains(&"Op2".to_string()));
         // Lonely: no goal references it → unclaimed.
-        assert!(find(UNCLAIMED_CLUSTER).node_ids.contains(&"Lonely".to_string()));
+        assert!(find(UNCLAIMED_CLUSTER)
+            .node_ids
+            .contains(&"Lonely".to_string()));
     }
 
     #[test]
