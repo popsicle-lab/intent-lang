@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="0.1.3"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 wait_for_crate() {
   local name="$1"
@@ -25,6 +25,9 @@ wait_for_crate intent-lang-syntax "${VERSION}"
 
 cargo publish -p intent-lang-core "$@"
 wait_for_crate intent-lang-core "${VERSION}"
+
+cargo publish -p intent-lang-accept "$@"
+wait_for_crate intent-lang-accept "${VERSION}"
 
 cargo publish -p intent-lang-visualizer "$@"
 wait_for_crate intent-lang-visualizer "${VERSION}"
