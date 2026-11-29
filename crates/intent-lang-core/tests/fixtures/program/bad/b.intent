@@ -1,0 +1,8 @@
+import "./catalog.intent"
+
+intent CreateProduct(p: Product) {
+  ensure p.status' == Draft
+}
+
+goal "空目标" { rationale: "nothing realizes it" }
+goal "悬挂引用" { realized_by: [CreateProduct, NoSuchIntent] }

@@ -144,6 +144,13 @@ impl TypeEnv {
 // ── Type checking ────────────────────────────────────────────
 
 pub fn check_program(prog: &Program) -> Vec<Diagnostic> {
+    check_program_from(prog, 0)
+}
+
+/// Type-check `prog`, registering every declaration but checking bodies only
+/// from index `own_from` on. The declarations before it were brought in by
+/// `import`; they are diagnosed when their own file is checked.
+pub fn check_program_from(prog: &Program, own_from: usize) -> Vec<Diagnostic> {
     let mut env = TypeEnv::new();
 
     // Pass 1: register all type/enum/function/intent signatures
@@ -193,7 +200,7 @@ pub fn check_program(prog: &Program) -> Vec<Diagnostic> {
     }
 
     // Pass 2: check bodies
-    for decl in &prog.declarations {
+    for decl in prog.declarations.iter().skip(own_from) {
         match &decl.node {
             Declaration::Intent(i) => check_intent(&mut env, i, prog),
             Declaration::Safety(s) => check_safety(&mut env, s),

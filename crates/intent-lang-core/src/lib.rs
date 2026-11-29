@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod example;
+pub mod program;
 pub mod smt;
 pub mod structure;
 pub mod typeck;

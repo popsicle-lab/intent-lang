@@ -41,11 +41,18 @@ use crate::{DiagLevel, Diagnostic};
 /// Summary of the structural checks, for `--format json` telemetry.
 #[derive(Debug, Default, serde::Serialize)]
 pub struct StructureSummary {
-    /// Enums carrying `@lifecycle`.
-    pub lifecycles: Vec<String>,
     pub unclaimed_intents: Vec<String>,
     pub unclaimed_safeties: Vec<String>,
     pub intents_without_example: Vec<String>,
+    #[serde(flatten)]
+    pub lifecycle: LifecycleSummary,
+}
+
+/// The lifecycle part of the summary (S0003–S0008).
+#[derive(Debug, Default, serde::Serialize)]
+pub struct LifecycleSummary {
+    /// Enums carrying `@lifecycle` that were analyzed.
+    pub lifecycles: Vec<String>,
     pub states_unreachable: Vec<String>,
     pub lifecycles_without_creation: Vec<String>,
     pub lifecycles_with_multiple_entries: Vec<String>,
@@ -54,9 +61,47 @@ pub struct StructureSummary {
     pub self_contradictory_intents: Vec<String>,
 }
 
+/// Which structural checks run on a file.
+#[derive(Debug, Clone, Copy)]
+pub struct StructureOptions {
+    /// Upgrade the ambiguous findings (see module docs) to errors.
+    pub strict: bool,
+    /// S0001 per file. Off when checking a directory: goal claims are
+    /// then resolved over the whole program.
+    pub goal_claims: bool,
+    /// Lifecycle checks per file, over enums declared in the first
+    /// `own_from` declarations onward (imported enums are skipped: their
+    /// transitions may live in other files). Off when checking a directory,
+    /// where lifecycles are merged across files.
+    pub lifecycles: bool,
+    /// Index of the first declaration written in this file (declarations
+    /// before it were brought in by `import`).
+    pub own_from: usize,
+}
+
+impl StructureOptions {
+    pub fn file(strict: bool) -> Self {
+        Self {
+            strict,
+            goal_claims: true,
+            lifecycles: true,
+            own_from: 0,
+        }
+    }
+}
+
 /// Run every structural check. `strict` upgrades the ambiguous findings
 /// (see module docs) from warning to error.
 pub fn check_structure(program: &Program, strict: bool) -> (Vec<Diagnostic>, StructureSummary) {
+    check_structure_with(program, StructureOptions::file(strict))
+}
+
+/// Run the structural checks selected by `opts`.
+pub fn check_structure_with(
+    program: &Program,
+    opts: StructureOptions,
+) -> (Vec<Diagnostic>, StructureSummary) {
+    let strict = opts.strict;
     let mut diags = Vec::new();
     let mut summary = StructureSummary::default();
     let soft = if strict {
@@ -66,7 +111,12 @@ pub fn check_structure(program: &Program, strict: bool) -> (Vec<Diagnostic>, Str
     };
 
     // ── Goal coverage (S0001) ──
-    for u in unclaimed_realizables(program) {
+    let unclaimed = if opts.goal_claims {
+        unclaimed_realizables(program)
+    } else {
+        Vec::new()
+    };
+    for u in unclaimed {
         let kind = match u.kind {
             RealizableKind::Intent => {
                 summary.unclaimed_intents.push(u.name.clone());
@@ -131,15 +181,32 @@ pub fn check_structure(program: &Program, strict: bool) -> (Vec<Diagnostic>, Str
     }
 
     // ── Lifecycle checks (S0003–S0007) ──
-    let lifecycles = lifecycle_enums(program);
-    summary.lifecycles = lifecycles.clone();
-    for enum_name in &lifecycles {
-        let sm = build_state_machine_for(program, enum_name);
-        let span = enum_span(program, enum_name).unwrap_or(Span::new(0, 0));
-        lifecycle_diags(&sm, enum_name, span, soft, &mut diags, &mut summary);
+    if opts.lifecycles {
+        let own = Program {
+            declarations: program.declarations[opts.own_from.min(program.declarations.len())..]
+                .to_vec(),
+        };
+        for enum_name in lifecycle_enums(&own) {
+            let span = enum_span(program, &enum_name).unwrap_or(Span::new(0, 0));
+            check_lifecycle(program, &enum_name, span, soft, &mut diags, &mut summary.lifecycle);
+        }
     }
 
     (diags, summary)
+}
+
+/// Lifecycle checks (S0003–S0008) for one `@lifecycle` enum of `program`.
+pub fn check_lifecycle(
+    program: &Program,
+    enum_name: &str,
+    span: Span,
+    soft: DiagLevel,
+    diags: &mut Vec<Diagnostic>,
+    summary: &mut LifecycleSummary,
+) {
+    summary.lifecycles.push(enum_name.to_string());
+    let sm = build_state_machine_for(program, enum_name);
+    lifecycle_diags(&sm, enum_name, span, soft, diags, summary);
 }
 
 fn lifecycle_diags(
@@ -148,7 +215,7 @@ fn lifecycle_diags(
     span: Span,
     soft: DiagLevel,
     diags: &mut Vec<Diagnostic>,
-    summary: &mut StructureSummary,
+    summary: &mut LifecycleSummary,
 ) {
     // S0007: mirrors the verifier's V0020 at the structural level.
     for c in &sm.conflicts {
@@ -403,12 +470,12 @@ mod tests {
             s0008[0].message
         );
         assert_eq!(
-            summary.lifecycles_with_multiple_entries,
+            summary.lifecycle.lifecycles_with_multiple_entries,
             vec!["CleanPhase".to_string()]
         );
         // The point of the check: reachability sees nothing wrong here, because
         // each severed state carries its own creation edge.
-        assert!(summary.states_unreachable.is_empty());
+        assert!(summary.lifecycle.states_unreachable.is_empty());
     }
 
     #[test]
@@ -444,7 +511,7 @@ mod tests {
         "#;
         let (diags, summary) = check_structure(&parse(src), true);
         assert!(diags.is_empty(), "got: {diags:?}");
-        assert!(summary.lifecycles_with_multiple_entries.is_empty());
+        assert!(summary.lifecycle.lifecycles_with_multiple_entries.is_empty());
     }
 
     #[test]
@@ -543,7 +610,7 @@ mod tests {
     #[test]
     fn summary_records_lifecycles_for_telemetry() {
         let (_, summary) = check_structure(&parse(CLEAN), false);
-        assert_eq!(summary.lifecycles, vec!["S".to_string()]);
+        assert_eq!(summary.lifecycle.lifecycles, vec!["S".to_string()]);
         assert!(summary.unclaimed_intents.is_empty());
     }
 }

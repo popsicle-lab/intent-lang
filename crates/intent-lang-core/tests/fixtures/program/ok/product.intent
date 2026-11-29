@@ -1,0 +1,10 @@
+import "./concepts/catalog.intent" as catalog
+
+intent CreateProduct(p: catalog.Product) {
+  ensure created: p.status' == Draft
+}
+
+intent PublishProduct(p: catalog.Product) {
+  require draft: p.status == Draft else reject
+  ensure published: p.status' == Active
+}

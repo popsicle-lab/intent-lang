@@ -1,0 +1,5 @@
+// Concept module: shared vocabulary, no rules.
+@lifecycle
+enum ProductStatus { Draft, Active, Retired }
+
+type Product { productId: Int  orgId: Int  status: ProductStatus }

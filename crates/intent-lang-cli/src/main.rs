@@ -1,3 +1,4 @@
+mod check;
 mod facts;
 
 use std::path::PathBuf;
@@ -11,17 +12,14 @@ use intent_lang_core::analysis::{
     coverage_report, diff as ana_diff, explain as ana_explain, impact as ana_impact,
     testspec as ana_testspec, Change, Lifecycle, ModificationKind,
 };
-use intent_lang_core::smt::{verify_vc, VerifyResult};
 use intent_lang_core::typeck::check_program;
-use intent_lang_core::vcgen::{generate_vcs, VcKind};
-use intent_lang_core::{DiagLevel, Diagnostic};
-use intent_lang_syntax::ast::Declaration;
+use intent_lang_core::DiagLevel;
 use intent_lang_syntax::parse;
 
 #[derive(Parser)]
 #[command(
     name = "intent",
-    version,
+    version = VERSION,
     about = "intent-lang: requirements modeling DSL with formal verification"
 )]
 struct Cli {
@@ -41,8 +39,11 @@ enum OutputFormat {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Parse, type-check, and verify an .intent file
+    /// Parse, type-check, and verify an .intent file, or every .intent file
+    /// under a directory as one program (imports loaded, goals resolved
+    /// across files)
     Check {
+        /// A `.intent` file, or a directory checked as one program
         file: PathBuf,
         /// Show SMT-LIB2 encoding (debug)
         #[arg(long)]
@@ -121,6 +122,28 @@ enum GateModeArg {
     Lenient,
 }
 
+/// `0.3.0 (4f0b780)` — the commit tells a release build from a build of main.
+const VERSION: &str = match option_env!("INTENT_GIT_COMMIT") {
+    Some(_) => concat!(env!("CARGO_PKG_VERSION"), " (", env!("INTENT_GIT_COMMIT"), ")"),
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// Producer of an artifact.
+#[derive(Serialize, Clone)]
+pub struct ToolInfo {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub commit: Option<&'static str>,
+}
+
+pub fn tool_info() -> ToolInfo {
+    ToolInfo {
+        name: "intent",
+        version: env!("CARGO_PKG_VERSION"),
+        commit: option_env!("INTENT_GIT_COMMIT"),
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -131,14 +154,21 @@ fn main() {
             show_safety,
             include_asis,
             strict,
-        } => cmd_check(
-            &file,
-            show_smt,
-            show_safety,
-            include_asis,
-            strict,
-            cli.format,
-        ),
+        } => {
+            let ok = check::run(
+                &file,
+                check::CheckOptions {
+                    show_smt,
+                    show_safety,
+                    include_asis,
+                    strict,
+                },
+                cli.format,
+            );
+            if !ok {
+                process::exit(1);
+            }
+        }
         Commands::Parse { file } => cmd_parse(&file),
         Commands::Coverage { file } => cmd_coverage(&file, cli.format),
         Commands::Testspec { file } => cmd_testspec(&file, cli.format),
@@ -172,464 +202,38 @@ fn read_file(path: &PathBuf) -> String {
     }
 }
 
+/// Load a file with its imports resolved (the flattened program); exit on
+/// load or resolution errors.
 fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
-    let source = read_file(path);
-    match parse(&source) {
-        Ok(p) => p,
-        Err(e) => {
-            let (line, col) = offset_to_line_col(&source, e.span.start);
-            eprintln!(
-                "  {} {} (at {}:{}:{})",
-                "❌".red(),
-                e.message,
-                path.display(),
-                line,
-                col
-            );
-            process::exit(1);
-        }
-    }
-}
-
-// ── check ───────────────────────────────────────────────────────
-
-#[derive(Serialize)]
-struct CheckJson {
-    file: String,
-    diagnostics: Vec<DiagJson>,
-    results: Vec<VcJson>,
-    /// Structural-check roll-up, for tracking whether the modeling gate is
-    /// catching anything (RFC: workflow-hardening §5.1).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    structure: Option<intent_lang_core::structure::StructureSummary>,
-    ok: bool,
-}
-
-#[derive(Serialize)]
-struct DiagJson {
-    level: String,
-    code: String,
-    message: String,
-    line: usize,
-    col: usize,
-}
-
-#[derive(Serialize)]
-struct VcJson {
-    name: String,
-    kind: String,
-    status: String,
-    detail: Option<String>,
-    /// One of: "primary", "asis-skipped"
-    track: String,
-}
-
-/// Render one diagnostic to stderr (text mode) and to the JSON accumulator.
-fn emit_diag(
-    d: &Diagnostic,
-    source: &str,
-    filename: &str,
-    fmt: OutputFormat,
-    out: &mut Vec<DiagJson>,
-) {
-    let (line, col) = offset_to_line_col(source, d.span.start);
-    let level_str = match d.level {
-        DiagLevel::Error => "error",
-        DiagLevel::Warning => "warning",
-        DiagLevel::Info => "info",
-    };
-    out.push(DiagJson {
-        level: level_str.to_string(),
-        code: d.code.clone(),
-        message: d.message.clone(),
-        line,
-        col,
-    });
-    if matches!(fmt, OutputFormat::Text) {
-        let (icon, label) = match d.level {
-            DiagLevel::Error => ("❌".red().to_string(), "error".red().bold().to_string()),
-            DiagLevel::Warning => (
-                "⚠️".yellow().to_string(),
-                "warning".yellow().bold().to_string(),
-            ),
-            DiagLevel::Info => ("ℹ️".blue().to_string(), "info".blue().bold().to_string()),
-        };
-        eprintln!(
-            "  {} {}[{}]: {}\n    --> {}:{}:{}",
-            icon, label, d.code, d.message, filename, line, col
-        );
-        for note in &d.notes {
-            eprintln!("    {} {note}", "=".dimmed());
-        }
-        eprintln!();
-    }
-}
-
-fn cmd_check(
-    path: &PathBuf,
-    show_smt: bool,
-    show_safety: bool,
-    include_asis: bool,
-    strict: bool,
-    fmt: OutputFormat,
-) {
-    let source = read_file(path);
-    let filename = path.file_name().unwrap_or_default().to_string_lossy();
-
-    if matches!(fmt, OutputFormat::Text) {
-        println!("\n  {} {}...\n", "Checking".bold(), filename.cyan());
-    }
-
-    let prog = match parse(&source) {
-        Ok(p) => p,
-        Err(e) => {
-            let (line, col) = offset_to_line_col(&source, e.span.start);
-            match fmt {
-                OutputFormat::Text => {
-                    eprintln!(
-                        "  {} {}\n    --> {}:{}:{}\n",
-                        "❌".red(),
-                        e.message,
-                        filename,
-                        line,
-                        col
-                    );
+    let mut loader = intent_lang_core::program::Loader::new();
+    match intent_lang_core::program::resolve_file(&mut loader, path) {
+        Ok(r) => {
+            let errors: Vec<_> = r
+                .diagnostics
+                .iter()
+                .filter(|d| d.level == DiagLevel::Error)
+                .collect();
+            if !errors.is_empty() {
+                for d in errors {
+                    let (line, col) = offset_to_line_col(&r.source, d.span.start);
+                    eprintln!("  {} {d}\n    --> {}:{line}:{col}", "❌".red(), path.display());
                 }
-                OutputFormat::Json => {
-                    let out = CheckJson {
-                        file: filename.to_string(),
-                        diagnostics: vec![DiagJson {
-                            level: "error".to_string(),
-                            code: "PARSE".to_string(),
-                            message: e.message,
-                            line,
-                            col,
-                        }],
-                        results: vec![],
-                        structure: None,
-                        ok: false,
-                    };
-                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
-                }
+                process::exit(1);
             }
-            process::exit(1);
+            r.program
         }
-    };
-
-    let diags = check_program(&prog);
-    let has_errors = diags.iter().any(|d| d.level == DiagLevel::Error);
-    let mut diag_jsons = Vec::new();
-    for d in &diags {
-        emit_diag(d, &source, &filename, fmt, &mut diag_jsons);
-    }
-    if has_errors {
-        if matches!(fmt, OutputFormat::Json) {
-            let out = CheckJson {
-                file: filename.to_string(),
-                diagnostics: diag_jsons,
-                results: vec![],
-                structure: None,
-                ok: false,
+        Err(e) => {
+            let at = match &e {
+                intent_lang_core::program::LoadError::Parse { span, .. } => {
+                    let source = std::fs::read_to_string(path).unwrap_or_default();
+                    let (line, col) = offset_to_line_col(&source, span.start);
+                    format!(" (at {}:{line}:{col})", path.display())
+                }
+                intent_lang_core::program::LoadError::Io(_) => String::new(),
             };
-            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            eprintln!("  {} {}{at}", "❌".red(), e.message());
+            process::exit(1);
         }
-        process::exit(1);
-    }
-
-    // Structural checks (RFC: workflow-hardening D1). Run after type-checking
-    // — they read a well-formed AST — and before verification, so a file that
-    // models nothing coherent says so before printing a wall of green VCs.
-    let (structure_diags, structure_summary) =
-        intent_lang_core::structure::check_structure(&prog, strict);
-    let structure_failed = structure_diags
-        .iter()
-        .any(|d| d.level == DiagLevel::Error);
-    for d in &structure_diags {
-        emit_diag(d, &source, &filename, fmt, &mut diag_jsons);
-    }
-
-    // Build asis exclusion set (RFC A2)
-    let asis_intents: std::collections::HashSet<String> = prog
-        .declarations
-        .iter()
-        .filter_map(|d| match &d.node {
-            Declaration::Intent(i)
-                if matches!(intent_lang_core::analysis::intent_lifecycle(i), Lifecycle::AsIs) =>
-            {
-                Some(i.name.clone())
-            }
-            _ => None,
-        })
-        .collect();
-
-    let vcs = generate_vcs(&prog);
-
-    let mut all_ok = true;
-    let mut vc_jsons = Vec::new();
-
-    for vc in &vcs {
-        let kind_str = match vc.kind {
-            VcKind::Intent => "intent",
-            VcKind::Theorem => "theorem",
-        };
-
-        let is_asis = asis_intents.contains(&vc.name);
-        let track = if is_asis { "asis-skipped" } else { "primary" };
-
-        if is_asis && !include_asis {
-            if matches!(fmt, OutputFormat::Text) {
-                println!(
-                    "  {} {} {} — {} (legacy track; pass --include-asis to verify)",
-                    "🟡".yellow(),
-                    kind_str,
-                    vc.name.yellow().bold(),
-                    "skipped".yellow()
-                );
-            }
-            vc_jsons.push(VcJson {
-                name: vc.name.clone(),
-                kind: kind_str.to_string(),
-                status: "asis-skipped".to_string(),
-                detail: None,
-                track: track.to_string(),
-            });
-            continue;
-        }
-
-        if matches!(fmt, OutputFormat::Text) && show_safety && !vc.safety_rules.is_empty() {
-            println!(
-                "  {} applied safety rules for {}:",
-                "ℹ️".blue(),
-                vc.name.cyan()
-            );
-            for rule in &vc.safety_rules {
-                println!("    - {}.invariant[{}]", rule.safety_name, rule.index);
-            }
-            println!();
-        }
-
-        if matches!(fmt, OutputFormat::Text) && show_smt {
-            let mut encoder = intent_lang_core::smt::SmtEncoder::new(&prog);
-            encoder.encode_vc(vc, &prog);
-            println!(
-                "  {} SMT for {}:\n{}\n",
-                "🔍".blue(),
-                vc.name.cyan(),
-                encoder.get_output()
-            );
-        }
-
-        if let Some(reason) = &vc.unsupported {
-            if matches!(fmt, OutputFormat::Text) {
-                println!(
-                    "  {} {} {} — {} ({})",
-                    "⚠️".yellow(),
-                    kind_str,
-                    vc.name.yellow().bold(),
-                    "skipped".yellow(),
-                    reason
-                );
-            }
-            vc_jsons.push(VcJson {
-                name: vc.name.clone(),
-                kind: kind_str.to_string(),
-                status: "skipped".to_string(),
-                detail: Some(reason.clone()),
-                track: track.to_string(),
-            });
-            continue;
-        }
-
-        let result = verify_vc(vc, &prog);
-        let (status, detail) = match &result {
-            VerifyResult::Verified => ("verified".to_string(), None),
-            VerifyResult::Failed { counterexample } => {
-                all_ok = false;
-                ("failed".to_string(), Some(counterexample.clone()))
-            }
-            VerifyResult::Unknown { reason } => {
-                all_ok = false;
-                ("unknown".to_string(), Some(reason.clone()))
-            }
-            VerifyResult::Error { message } => {
-                all_ok = false;
-                ("error".to_string(), Some(message.clone()))
-            }
-            VerifyResult::SelfContradictory => {
-                all_ok = false;
-                (
-                    "self-contradictory".to_string(),
-                    Some(
-                        "V0020: clauses are unsatisfiable — no state can ever \
-                         satisfy this intent (vacuous verification rejected)"
-                            .to_string(),
-                    ),
-                )
-            }
-        };
-
-        if matches!(fmt, OutputFormat::Text) {
-            match &result {
-                VerifyResult::Verified => println!(
-                    "  {} {} {} — {}",
-                    "✅".green(),
-                    kind_str,
-                    vc.name.green().bold(),
-                    "verified".green()
-                ),
-                VerifyResult::Failed { counterexample } => {
-                    println!(
-                        "  {} {} {} — {}",
-                        "❌".red(),
-                        kind_str,
-                        vc.name.red().bold(),
-                        "FAILED".red().bold()
-                    );
-                    if !counterexample.is_empty() {
-                        println!("\n     {}", "Counterexample:".yellow());
-                        for line in counterexample.lines().take(20) {
-                            println!("       {line}");
-                        }
-                        println!();
-                    }
-                }
-                VerifyResult::Unknown { reason } => println!(
-                    "  {} {} {} — {} ({})",
-                    "⚠️".yellow(),
-                    kind_str,
-                    vc.name.yellow().bold(),
-                    "unknown".yellow(),
-                    reason.lines().next().unwrap_or("")
-                ),
-                VerifyResult::Error { message } => println!(
-                    "  {} {} {} — {}",
-                    "❌".red(),
-                    kind_str,
-                    vc.name.red().bold(),
-                    message.red()
-                ),
-                VerifyResult::SelfContradictory => {
-                    println!(
-                        "  {} {} {} — {}",
-                        "❌".red(),
-                        kind_str,
-                        vc.name.red().bold(),
-                        "SELF-CONTRADICTORY".red().bold()
-                    );
-                    println!(
-                        "\n     {} error[V0020]: the intent's own clauses can never hold\n     simultaneously; any \"verified\" result would be vacuous.\n",
-                        "⚠".yellow()
-                    );
-                }
-            }
-        }
-
-        vc_jsons.push(VcJson {
-            name: vc.name.clone(),
-            kind: kind_str.to_string(),
-            status,
-            detail,
-            track: track.to_string(),
-        });
-    }
-
-    // D5: check `example` blocks against their intents via Z3.
-    let example_results = intent_lang_core::example::check_examples(&prog);
-    for er in &example_results {
-        use intent_lang_core::example::ExampleStatus;
-        let title = er.title.clone().unwrap_or_default();
-        let (status, detail) = match &er.status {
-            ExampleStatus::Consistent => {
-                if matches!(fmt, OutputFormat::Text) {
-                    println!(
-                        "  {} example {} {} — {}",
-                        "✅".green(),
-                        er.intent.green().bold(),
-                        title.dimmed(),
-                        "consistent".green()
-                    );
-                }
-                ("verified".to_string(), None)
-            }
-            ExampleStatus::Violates { clause_id, clause } => {
-                all_ok = false;
-                if matches!(fmt, OutputFormat::Text) {
-                    println!(
-                        "  {} example {} {} — {}",
-                        "❌".red(),
-                        er.intent.red().bold(),
-                        title.dimmed(),
-                        "VIOLATES CLAUSE".red().bold()
-                    );
-                    println!(
-                        "\n     error[V0021]: example contradicts `{}`:\n       {}\n     the formula and the author's concrete expectation disagree — one of them is wrong.\n",
-                        clause_id.yellow(),
-                        clause
-                    );
-                }
-                (
-                    "failed".to_string(),
-                    Some(format!("V0021: example contradicts {clause_id}: {clause}")),
-                )
-            }
-            ExampleStatus::Inconsistent => {
-                all_ok = false;
-                if matches!(fmt, OutputFormat::Text) {
-                    println!(
-                        "  {} example {} {} — {}",
-                        "❌".red(),
-                        er.intent.red().bold(),
-                        title.dimmed(),
-                        "INCONSISTENT with clause set".red().bold()
-                    );
-                }
-                (
-                    "failed".to_string(),
-                    Some("V0021: example inconsistent with full clause set".to_string()),
-                )
-            }
-            ExampleStatus::Unknown { reason } => {
-                all_ok = false;
-                if matches!(fmt, OutputFormat::Text) {
-                    println!(
-                        "  {} example {} — {} ({})",
-                        "⚠️".yellow(),
-                        er.intent.yellow().bold(),
-                        "unknown".yellow(),
-                        reason
-                    );
-                }
-                ("unknown".to_string(), Some(reason.clone()))
-            }
-        };
-        vc_jsons.push(VcJson {
-            name: format!("example {}", er.intent),
-            kind: "example".to_string(),
-            status,
-            detail,
-            track: "primary".to_string(),
-        });
-    }
-
-    if matches!(fmt, OutputFormat::Text) {
-        println!();
-    }
-
-    let ok = all_ok && !structure_failed;
-
-    if matches!(fmt, OutputFormat::Json) {
-        let out = CheckJson {
-            file: filename.to_string(),
-            diagnostics: diag_jsons,
-            results: vc_jsons,
-            structure: Some(structure_summary),
-            ok,
-        };
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
-    }
-
-    if !ok {
-        process::exit(1);
     }
 }
 
