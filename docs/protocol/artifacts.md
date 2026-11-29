@@ -46,8 +46,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -191,8 +191,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -340,8 +340,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "examples/requirements/access-control.intent",
   "coverages": [
@@ -379,8 +379,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "examples/acceptance/transfer.intent",
   "intents": [
@@ -428,8 +428,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
   "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
@@ -482,13 +482,18 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
   "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
   "diff": {
     "changes": [
+      {
+        "kind": "added",
+        "decl_kind": "intent",
+        "name": "Unfreeze"
+      },
       {
         "kind": "modified",
         "decl_kind": "intent",
@@ -529,8 +534,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "examples/requirements/billing.intent",
   "target": "Transfer",
@@ -564,8 +569,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "intent_file": "plc4x.intent",
   "facts_file": "plc4x.facts.md",
@@ -612,8 +617,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "intent_file": "examples/acceptance/transfer.intent",
   "binding_file": "examples/acceptance/transfer.intent.bind.toml",
@@ -655,8 +660,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "examples/acceptance/transfer.intent",
   "binding": "examples/acceptance/transfer.intent.bind.toml",
@@ -721,8 +726,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "eca5e76"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "examples/acceptance/transfer.intent",
   "binding": "crates/intent-lang-cli/tests/fixtures/protocol/transfer-dead.bind.toml",
@@ -770,8 +775,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.2.0",
-    "commit": "44cde31"
+    "version": "0.3.0",
+    "commit": "4f5b838"
   },
   "file": "crates/intent-lang-cli/tests/fixtures/protocol/broken.intent",
   "diagnostics": [

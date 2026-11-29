@@ -7,8 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+Breaking: the JSON output of every command changed (see `docs/protocol/artifacts.md`), and
+`intent check --strict` now fails on structural findings that 0.2.0 did not report. Files
+that verified under 0.2.0 can report `error` where 0.2.0 gave a verdict without basis.
+
 ### Added
 
+- **Multi-file programs** — `import "<path>" [as alias]` now loads the file: its `type`, `enum`
+  and `function` declarations enter the importing file (transitively; intents, goals, examples,
+  safeties are never imported). Names keep their spelling unless they collide; collisions need
+  `alias.Name`. Enum variants with the same name in two enums are resolved by the type on the
+  other side of `==` / `!=`, the `example` path or the function parameter, else `E0013` asks for
+  `alias.Variant` / `Enum.Variant`. New diagnostics `E0010` (cannot load), `E0011` (cycle),
+  `E0012` (unknown qualified name), `E0013` (ambiguous), `E0014` (duplicate declaration — also
+  fixes duplicate `enum`s in one file being accepted silently).
+- **`intent check <dir>`** — every `.intent` file under a directory is one program: files are
+  checked as their own scope, then goal claims (`S0001`), `realized_by` resolution (`W0010`,
+  error under `--strict`), goals with no realizer (`S0009`), program-wide rule-name uniqueness
+  (`E0014`) and lifecycles merged across files (`S0003`–`S0008`) are checked over the program.
+  On a 33-file corpus this removes 796 false `W0010` and 756 false `S0001`.
+- **`intent symbols <file|dir>`** — declarations as written with imports resolved to their
+  declaring file, clause IDs, annotations and `@concept`; downstream tools read it instead of
+  linking the parser.
+- **`intent accept check`** — static validation of a binding: dead `ops` / `types` / `state`
+  entries, unknown template placeholders, intents with neither an `ops` nor a `manual` entry
+  (`B0001`–`B0006`). `accept gen` / `run` run it first and refuse a binding with errors.
+  `[manual.X] reason = "…"` records deliberate manual acceptance.
+- **Annotation checks** — every declaration except `import` keeps its annotations;
+  `W0013` unknown name (`--allow-annotation <name>` registers project names), `W0014`
+  misplaced, `E0015` `@asis` together with `@tobe`; `@concept("<id>")` on `type` / `enum`.
+- **Structural gate in `intent check`** — `S0001`–`S0008` (unclaimed intent/safety, missing
+  example, lifecycle creation edge, unreachable / trapped states, multiple entry points,
+  self-contradictory transitions) move from the visualizer into the core; `--strict` upgrades
+  the ambiguous ones to errors; `@lifecycle` declares which enums are lifecycles.
+- **`intent trace`** — audits a `.intent` against the `facts.md` it was translated from:
+  confirmed facts that never became a clause, dangling or unconfirmed `fact_id` references;
+  `deferred` status for reviewed-but-undecided facts.
 - **Business process flowchart** — new `intent-lang-visualizer --type flowchart`
   renders a Mermaid `flowchart TD` from the same faithful transition data as the
   state machine: operations become process boxes, states with ≥2 outgoing
@@ -23,14 +59,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a conflict table beneath it, a red banner in the interactive HTML, and a
   non-zero exit from `--check-states`. Implication-guarded case splits
   (`cond ==> status' == A` / `!cond ==> status' == B`) are not flagged.
+- **Skills** — `extract-facts` (legacy code → atomized `facts.md`), self-contained
+  `write-intent` / `extract-facts` for use outside this repository, PRD + facts convergence on
+  one `.intent` file; `write-intent` covers multi-file programs; `implement-testspec` runs
+  `intent accept check` before generating.
+- **Docs and examples** — RFC for translation fidelity evaluation
+  (`docs/rfc-intent-translation-rubric.md`), RFC for fact extraction, PLC4X `@asis` baseline and
+  the intent-lang dogfood facts/intent.
+- `intent --version` includes the source commit, e.g. `intent 0.3.0 (4f5b838)`.
 
 ### Changed
 
+- **Artifact protocol** — every JSON artifact starts with `kind`, `schema_version` and `tool`;
+  `intent check` emits `intent.check_report` (one envelope for file and program mode, results
+  carry `lifecycle: tobe|asis|current`, diagnostics carry `file` and `notes`); testspec is
+  `intent.testspec`; explain's subject kind is `subject_kind`; JSON-mode failures are an
+  `intent.error` artifact on stdout. `docs/protocol/artifacts.md` is generated from real output
+  and checked field by field in `crates/intent-lang-cli/tests/protocol.rs`.
+- **Interactive visualization** — one business-first page (state machine → goal traceability →
+  safety rules → coverage → annotated source) with a detail panel, pan/zoom and real-lexer
+  source highlighting; creation edges carry the creating intent.
 - **`write-intent` skill — "translate, don't self-repair"** — quality rule 6 now
   requires faithfully encoding conflicting/parallel statements from the source
   (both `ensure`s side by side) so `intent check` surfaces `V0020` / `V0021`,
   instead of silently picking one resolution; the contradiction is left for the
   stakeholder to decide.
+
+### Fixed
+
+- **Dropped SMT assertions** — Z3 silently dropped assertions it could not parse and answered
+  anyway; the verifier now compares written against ingested assertions and reports `error`
+  instead of a verdict.
+- **Vacuous `safety` invariants** — unprimed safety invariants were assumed and negated as the
+  goal at once; they are now proved on the post-state and only applied to intents whose
+  parameters they can reach.
+- **Negative literals in `example`** were rejected.
+- **`example` blamed the wrong clause** when it changed a field outside the frame; it is now
+  attributed to `<Intent>/frame` with the field named.
+- **Vacuity check** — a Z3 `unknown` on the satisfiability query no longer yields `verified`.
 
 ## [0.2.0] - 2026-07-15
 

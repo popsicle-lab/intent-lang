@@ -48,8 +48,9 @@ facts.md   ──▶ write-intent ──▶ @asis intent（实然）     ──�
 
 ## 交付标准（DoD）
 
-**`intent check --strict <file>.intent` 退出码 0 是硬门槛**（存量逆向加
-`--include-asis`）。它已经内建了这些结构检查，不必也不该在文档里重复叮嘱：
+**`intent check --strict <目录>` 退出码 0 是硬门槛**（只有一个文件时给文件路径；
+存量逆向加 `--include-asis`）。需求分在多个文件里时必须按目录检查：goal 与它认领的
+intent 常在不同文件，逐个文件检查会把每条 intent 都报成「未认领」。它已经内建了这些结构检查，不必也不该在文档里重复叮嘱：
 
 | 码 | 含义 |
 |----|------|
@@ -60,6 +61,10 @@ facts.md   ──▶ write-intent ──▶ @asis intent（实然）     ──�
 | S0005/S0006 | 没有终态 / 有状态到不了终态 |
 | S0007 | 一个 intent 无条件断言多个互斥次态（**默认即 error**） |
 | S0008 | 一条生命周期有多个入口——通常是某条迁移把前提写成 Bool 而非 `phase ==`，链条被切断 |
+| S0009 | goal 的 `realized_by` 为空（目录检查） |
+| W0010 | `realized_by` 指向不存在的 intent（目录检查下 `--strict` 为错误） |
+| W0013 / W0014 | 未知注解名（多半是拼错，如 `@tobee`）/ 注解放错位置 |
+| E0014 | 重复声明：同一文件里类型重名，或整个目录里 intent 重名 |
 
 门槛之外，只剩下机器验不了、必须你自己确认的四条：
 
@@ -157,6 +162,34 @@ example Op "场景名" { given: { t.status: Open, n: -5 }  expect: { t.status': 
 - `@capability("组名")` / `@guardrail("组名")` 标 `goal` 的类型与主题组；
 - `@doc("一句话")` 给 `intent` / `goal` 挂人类可读说明。
 
+### 多文件与目录
+
+需求较多时按**业务域**拆文件（一个聚合及其操作一个文件），共享的类型放在一个只有
+`type` / `enum` 的文件里，各域文件 `import` 它：
+
+```intent
+// concepts/catalog.intent —— 只放词汇，不放规则
+@lifecycle
+enum ProductStatus { Draft, Active, Retired }
+@concept("catalog.Product")                 // 可选：对应外部词表里的概念号，工具原样带出
+type Product { productId: Int  status: ProductStatus }
+
+// product.intent
+import "./concepts/catalog.intent" as catalog
+intent PublishProduct(p: catalog.Product) {
+  require draft: p.status == Draft else reject   // 变体按 p.status 的类型解析
+  ensure published: p.status' == Active
+}
+```
+
+- `import` 只引入 `type`、`enum`、`function`；intent、goal、example、safety 留在
+  写它的文件里。一个文件里的 `safety` 只约束同一文件的 intent。
+- 无冲突时直接写类型名；两个导入有同名类型、或本文件也声明了它时，写 `别名.类型`。
+  同名枚举变体放在有类型的值旁边（`x == Active`）会自动解析，否则写 `别名.Active`。
+- 各域文件可以各自声明同名的局部类型（如 `Decision`）；intent 名在整个目录里必须唯一。
+- goal 可以集中在一个文件，也可以跟着域文件走；按目录检查时跨文件认领。
+- 项目自定义的注解（如 `@owner`）用 `--allow-annotation owner` 登记，否则报 W0013。
+
 ### 写作语义（易踩坑，必须读）
 
 这三条不在语法表面，但写错会直接导致假绿、误红或 `error`：
@@ -235,8 +268,8 @@ PRD 正文是叙事层；**权威规则只写一次在 `.intent`**。改需求�
 2. goal 骨架            —— @capability/@guardrail 分组 + 完整 realized_by
 3. Bootstrap intent     —— 无 require 源态、只有 ensure 初始态，构成 creation 边
 4. 各操作               —— require 源态 / ensure 次态 成对
-5. Z3 闭环              —— intent check
-6. 交付门槛             —— intent check --strict
+5. Z3 闭环              —— intent check <文件或目录>
+6. 交付门槛             —— intent check --strict <目录>
 ```
 
 1. **澄清需求**：识别实体（type）、生命周期（`@lifecycle enum`）、业务目标（goal）、
@@ -262,7 +295,7 @@ intent check <file>.intent
      先怀疑子句写错，而不是改例子迁就公式；
    - `W0011` → 量词子句不可机器执行，见质量规则 5；
    - 循环直到全部 verified 且退出码 0。
-4. **过交付门槛**：`intent check --strict <file>.intent`。S0001–S0007 见开头的
+4. **过交付门槛**：`intent check --strict <目录>`（单文件时给文件）。S0001–S0007 见开头的
    DoD 表；`--strict` 把「未挂 goal / 缺 example / 缺 Bootstrap / 无终态」从警告
    升为错误，因为这些在需求建模场景里都该修。
 5. **自检产出**：`intent testspec <file>.intent` 预览下游会生成哪些场景，
