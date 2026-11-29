@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publish intent-lang workspace crates to crates.io in dependency order.
-# Requires: cargo login (or CARGO_REGISTRY_TOKEN)
+# Requires: cargo login --registry crates-io (or CARGO_REGISTRY_TOKEN).
+# Behind a crates.io mirror (source replacement), pass `--registry crates-io`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,7 +12,7 @@ wait_for_crate() {
   local version="$2"
   echo "Waiting for ${name} ${version} on crates.io index..."
   for _ in $(seq 1 30); do
-    if cargo search "${name}" --limit 1 2>/dev/null | grep -q "${name} = \"${version}\""; then
+    if cargo search --registry crates-io "${name}" --limit 1 2>/dev/null | grep -q "${name} = \"${version}\""; then
       echo "  ✓ ${name} ${version} is indexed"
       return 0
     fi
