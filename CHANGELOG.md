@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-30
+
+### Changed
+
+- **Strict comparisons get two reject tests.** A violated `a > b` (or `a < b`) is now tested as both
+  `a == b` and the reversed inequality. Found by acceptance against a real domain replica: an injected
+  defect accepting older snapshots passed, because `incoming > local` was only tested with equal
+  versions.
+
 ## [0.3.1] - 2026-11-30
 
 Found by running executable acceptance against a real service (a catalog with a PostgreSQL

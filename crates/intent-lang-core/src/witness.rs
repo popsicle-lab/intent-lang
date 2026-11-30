@@ -187,6 +187,17 @@ fn violation_cases(e: &Spanned<Expr>) -> Vec<Spanned<Expr>> {
             .into_iter()
             .map(|c| and((**l).clone(), c))
             .collect(),
+        // A strict comparison fails in two distinct ways: equal, or the other side larger
+        // (`incoming > local` is violated by an equal and by an older version).
+        Expr::BinOp(l, op @ (BinOp::Gt | BinOp::Lt), r) => {
+            let flipped = if *op == BinOp::Gt {
+                BinOp::Lt
+            } else {
+                BinOp::Gt
+            };
+            let mk = |o: BinOp| Spanned::new(Expr::BinOp(l.clone(), o, r.clone()), e.span.clone());
+            vec![mk(BinOp::Eq), mk(flipped)]
+        }
         _ => vec![negate(e)],
     };
     out.truncate(MAX_VIOLATION_CASES);

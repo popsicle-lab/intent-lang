@@ -54,7 +54,7 @@ fn codegen_embeds_clause_ids_and_covers_scenarios() {
     assert!(gen
         .pytest_code
         .contains("pytest.raises(bank_demo.TransferError)"));
-    // One reject test per condition: `active` is `sender.active && receiver.active`,
+    // One reject test per way a rule can fail: `active` is `sender.active && receiver.active`,
     // so it gets two (sender inactive, receiver inactive).
     let rejects_for = |id: &str| {
         gen.manifest
@@ -63,7 +63,8 @@ fn codegen_embeds_clause_ids_and_covers_scenarios() {
             .filter(|t| t.expect_reject && t.clause_ids.iter().any(|c| c == id))
             .count()
     };
-    assert_eq!(rejects_for("TransferSafe/positive"), 1);
+    // `amount > 0` fails two ways: amount == 0 and amount < 0.
+    assert_eq!(rejects_for("TransferSafe/positive"), 2);
     assert_eq!(rejects_for("TransferSafe/funds"), 1);
     assert_eq!(rejects_for("TransferSafe/active"), 2);
     // Example tests come first (D5).

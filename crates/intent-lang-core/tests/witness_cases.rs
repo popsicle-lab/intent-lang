@@ -81,3 +81,30 @@ fn cases_are_distinct_and_labels_unique() {
     labels.dedup();
     assert_eq!(labels.len(), n, "duplicate labels");
 }
+
+#[test]
+fn strict_comparison_gets_equal_and_reversed_cases() {
+    let src = r#"
+type Apply { local: Int  incoming: Int  applied: Bool }
+intent ApplyNewer(s: Apply) {
+  modifies s.local, s.applied
+  require fresh: s.applied == false
+  require known: s.local >= 0
+  require newer: s.incoming > s.local else reject
+  ensure applied: s.applied' == true
+}
+"#;
+    let prog = parse(src).expect("parse");
+    let w = program_witnesses(&prog)
+        .into_iter()
+        .find(|w| w.intent == "ApplyNewer")
+        .unwrap();
+    let cases: Vec<_> = w
+        .scenarios
+        .iter()
+        .filter(|s| s.kind == WitnessKind::ViolatesRequire && s.clause_ids == ["ApplyNewer/newer"])
+        .map(|s| (int(&s.values["s.incoming"]), int(&s.values["s.local"])))
+        .collect();
+    assert!(cases.iter().any(|(i, l)| i == l), "equal: {cases:?}");
+    assert!(cases.iter().any(|(i, l)| i < l), "older: {cases:?}");
+}
