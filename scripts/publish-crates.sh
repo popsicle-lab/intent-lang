@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish intent-lang workspace crates to crates.io in dependency order.
 # Requires: cargo login --registry crates-io (or CARGO_REGISTRY_TOKEN).
-# Behind a crates.io mirror (source replacement), pass `--registry crates-io`.
+# Cargo.toml sets publish = ["crates-io"], so this works behind a crates.io mirror (source replacement) too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

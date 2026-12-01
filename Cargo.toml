@@ -11,6 +11,8 @@ repository = "https://github.com/popsicle-lab/intent-lang"
 homepage = "https://github.com/popsicle-lab/intent-lang"
 keywords = ["intent", "formal-methods", "smt", "requirements", "verification"]
 categories = ["development-tools", "parser-implementations"]
+# 只发布到 crates.io：本机 cargo 配置把 crates-io 源替换成了镜像，不写这项 cargo publish 会要求 --registry crates-io
+publish = ["crates-io"]
 
 [workspace.dependencies]
 intent-lang-syntax = { version = "0.3.2", path = "crates/intent-lang-syntax" }

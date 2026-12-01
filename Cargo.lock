@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "intent-lang-accept"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "intent-lang-core",
  "intent-lang-syntax",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "intent-lang-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "colored",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "intent-lang-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "intent-lang-syntax",
  "serde",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "intent-lang-syntax"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "logos",
  "serde",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "intent-lang-visualizer"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
