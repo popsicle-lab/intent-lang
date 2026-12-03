@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-04
+
+### Added
+
+- Release 加 linux/arm64 二进制 `intent-linux-aarch64`（GitHub 托管的 `ubuntu-24.04-arm` 构建），供 arm64 Linux 容器使用（例如 Mac 上的 Dagger Engine）。语言与命令行行为不变。
+
 ## [0.3.2] - 2026-11-30
 
 ### Changed
