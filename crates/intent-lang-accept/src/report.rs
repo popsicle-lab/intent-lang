@@ -248,10 +248,38 @@ impl Verdict {
     }
 }
 
+/// What the generated tests are expected to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Expect {
+    /// The implementation is done: the clause verdicts decide the gate.
+    Pass,
+    /// The tests were generated before the implementation (the red step of
+    /// a spec run): the gate passes when at least one generated test ran
+    /// and none passed. A test passing now checks nothing the code does not
+    /// already do, or the feature exists already. External coverage and
+    /// manual items do not count.
+    Fail,
+}
+
+impl Expect {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Expect::Pass => "pass",
+            Expect::Fail => "fail",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Gate {
     pub mode: GateMode,
+    pub expect: Expect,
     pub verdict: Verdict,
+    /// Under `expect: fail`, the generated tests that passed, as
+    /// `<binding>:<test>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unexpected_passes: Vec<String>,
 }
 
 /// One binding's manifest with the results of running its tests.
@@ -421,6 +449,7 @@ pub fn build_report(
     runs: &[BindingRun],
     external: &[ExternalCoverage],
     gate_mode: GateMode,
+    expect: Expect,
 ) -> AcceptanceReport {
     let mut per_clause: BTreeMap<String, Vec<ClauseSource>> = BTreeMap::new();
     let mut sources = Vec::new();
@@ -534,10 +563,26 @@ pub fn build_report(
         tests_run: runs.iter().map(|r| r.results.len()).sum(),
     };
     let pending = summary.manual_pending + summary.skipped;
-    let verdict = match gate_mode {
+    let unexpected_passes: Vec<String> = match expect {
+        Expect::Pass => Vec::new(),
+        Expect::Fail => runs
+            .iter()
+            .flat_map(|r| {
+                r.results
+                    .iter()
+                    .filter(|t| t.failure.is_none())
+                    .map(|t| format!("{}:{}", r.manifest.binding_name, t.name))
+            })
+            .collect(),
+    };
+    let verdict = match (expect, gate_mode) {
+        (Expect::Fail, _) if summary.tests_run == 0 || !unexpected_passes.is_empty() => {
+            Verdict::Fail
+        }
+        (Expect::Fail, _) => Verdict::Pass,
         _ if summary.failed > 0 => Verdict::Fail,
-        GateMode::Strict if pending > 0 => Verdict::Fail,
-        GateMode::Lenient if pending > 0 => Verdict::PassWithPending,
+        (_, GateMode::Strict) if pending > 0 => Verdict::Fail,
+        (_, GateMode::Lenient) if pending > 0 => Verdict::PassWithPending,
         _ => Verdict::Pass,
     };
 
@@ -550,7 +595,9 @@ pub fn build_report(
         summary,
         gate: Gate {
             mode: gate_mode,
+            expect,
             verdict,
+            unexpected_passes,
         },
     }
 }

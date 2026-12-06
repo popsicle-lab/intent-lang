@@ -4,7 +4,8 @@ use std::process::Command;
 use intent_lang_accept::binding::{load_binding, Adapter, RejectSignal};
 use intent_lang_accept::codegen::{generate, GenOutput, GenRequest};
 use intent_lang_accept::report::{
-    build_report, parse_junit, BindingRun, ClauseStatus, GateMode, Outcome, TestResult, Verdict,
+    build_report, parse_junit, BindingRun, ClauseStatus, Expect, GateMode, Outcome, TestResult,
+    Verdict,
 };
 use intent_lang_syntax::parse;
 
@@ -118,7 +119,13 @@ fn report_attributes_failure_to_blamed_clause_only() {
         manifest: &gen.manifest,
         results: &results,
     }];
-    let report = build_report("transfer.intent", &runs, &[], GateMode::Strict);
+    let report = build_report(
+        "transfer.intent",
+        &runs,
+        &[],
+        GateMode::Strict,
+        Expect::Pass,
+    );
     let debit = report
         .clauses
         .iter()

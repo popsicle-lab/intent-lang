@@ -13,7 +13,9 @@ use intent_lang_accept::binding::{load_binding, Binding};
 use intent_lang_accept::check::{check_binding, BindingCheck, Finding};
 use intent_lang_accept::codegen::{generate, slug, GenRequest, Manifest};
 use intent_lang_accept::coverage::{check_coverage, load_coverage, ExternalCoverage};
-use intent_lang_accept::report::{build_report, BindingRun, ClauseStatus, GateMode, Verdict};
+use intent_lang_accept::report::{
+    build_report, BindingRun, ClauseStatus, Expect, GateMode, Verdict,
+};
 use intent_lang_core::typeck::check_program;
 use intent_lang_core::DiagLevel;
 use intent_lang_syntax::ast::Program;
@@ -274,6 +276,7 @@ pub(crate) struct RunArgs {
     pub coverage: Vec<PathBuf>,
     pub out: PathBuf,
     pub gate: GateMode,
+    pub expect: Expect,
 }
 
 pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
@@ -290,7 +293,7 @@ pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
         .zip(&results)
         .map(|((manifest, _), results)| BindingRun { manifest, results })
         .collect();
-    let report = build_report(&display(file), &runs, &external, args.gate);
+    let report = build_report(&display(file), &runs, &external, args.gate, args.expect);
 
     let report_path = args.out.join("acceptance_report.json");
     let json = artifact("intent.acceptance_report", serde_json::json!({}), &report);
@@ -398,6 +401,23 @@ pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
                     verdict.green().bold().to_string()
                 }
             );
+            if report.gate.expect == Expect::Fail {
+                println!(
+                    "  {} expect fail: {} generated test(s) ran, {} passed{}",
+                    "Red step:".bold(),
+                    s.tests_run,
+                    report.gate.unexpected_passes.len(),
+                    if s.tests_run == 0 {
+                        " — nothing was shown to fail"
+                    } else {
+                        ""
+                    }
+                );
+                for t in &report.gate.unexpected_passes {
+                    println!("    • {} passed before the implementation", t.yellow());
+                }
+                println!();
+            }
             println!("    report: {}\n", report_path.display());
         }
     }

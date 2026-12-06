@@ -145,7 +145,17 @@ enum AcceptCommands {
         /// Gate mode: strict (manual-pending and skipped fail too) or lenient
         #[arg(long, value_enum, default_value_t = GateModeArg::Strict)]
         gate: GateModeArg,
+        /// `fail`: the tests were generated before the implementation; the
+        /// gate passes when at least one ran and every one failed
+        #[arg(long, value_enum, default_value_t = ExpectArg::Pass)]
+        expect: ExpectArg,
     },
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+enum ExpectArg {
+    Pass,
+    Fail,
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
@@ -298,6 +308,7 @@ fn main() {
                 coverage,
                 out,
                 gate,
+                expect,
             } => accept::run(
                 &file,
                 accept::RunArgs {
@@ -307,6 +318,10 @@ fn main() {
                     gate: match gate {
                         GateModeArg::Strict => intent_lang_accept::report::GateMode::Strict,
                         GateModeArg::Lenient => intent_lang_accept::report::GateMode::Lenient,
+                    },
+                    expect: match expect {
+                        ExpectArg::Pass => intent_lang_accept::report::Expect::Pass,
+                        ExpectArg::Fail => intent_lang_accept::report::Expect::Fail,
                     },
                 },
                 cli.format,

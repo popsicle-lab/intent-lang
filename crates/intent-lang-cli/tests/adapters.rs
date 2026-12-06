@@ -300,3 +300,90 @@ fn dangling_coverage_tags_stop_the_run() {
         .collect();
     assert_eq!(codes, vec!["B0008"]);
 }
+
+/// The red step of a spec run: tests generated against a stub must all fail
+/// (`--expect fail` passes); against the real implementation they pass, so
+/// the same gate fails and names them.
+#[test]
+fn expect_fail_accepts_a_stub_and_rejects_a_finished_implementation() {
+    let stubs = [
+        (
+            "transfer.intent.bind.toml",
+            "bank_demo.py",
+            "\n\ndef transfer(sender, receiver, amount):\n    raise NotImplementedError\n",
+        ),
+        (
+            "go/transfer.intent.bind.toml",
+            "go/bank.go",
+            "package bank\n\nimport \"errors\"\n\nvar ErrRejected = errors.New(\"transfer rejected\")\n\ntype Account struct {\n\tOwner   string\n\tBalance int64\n\tActive  bool\n}\n\nfunc Transfer(sender, receiver *Account, amount int64) error {\n\tpanic(\"not implemented\")\n}\n",
+        ),
+        (
+            "rust/transfer.intent.bind.toml",
+            "rust/src/lib.rs",
+            "pub struct Account { pub owner: String, pub balance: i64, pub active: bool }\n\npub enum TransferError { NonPositiveAmount, InsufficientFunds, InactiveAccount }\n\npub fn transfer(_: &mut Account, _: &mut Account, _: i64) -> Result<(), TransferError> {\n    todo!(\"transfer\")\n}\n",
+        ),
+    ];
+    for (binding, file, stub) in stubs {
+        if !toolchain(binding) {
+            eprintln!("skipping {binding}: toolchain unavailable");
+            continue;
+        }
+        let red = |scratch: &Path| {
+            let out = Command::new(env!("CARGO_BIN_EXE_intent"))
+                .current_dir(scratch)
+                .args([
+                    "--format",
+                    "json",
+                    "accept",
+                    "run",
+                    "transfer.intent",
+                    "--binding",
+                    binding,
+                ])
+                .args(["--out", "out", "--expect", "fail"])
+                .output()
+                .unwrap();
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                panic!("{binding}: {e}\n{}", String::from_utf8_lossy(&out.stderr))
+            });
+            (out.status.code(), report["gate"].clone())
+        };
+
+        let finished = tempfile::tempdir().unwrap();
+        copy_dir(&root().join("examples/acceptance"), finished.path());
+        let (code, gate) = red(finished.path());
+        assert_eq!(
+            code,
+            Some(1),
+            "{binding}: a finished implementation fails the red step"
+        );
+        assert_eq!(
+            (gate["expect"].as_str(), gate["verdict"].as_str()),
+            (Some("fail"), Some("fail"))
+        );
+        assert_eq!(
+            gate["unexpected_passes"].as_array().map(Vec::len),
+            Some(9),
+            "{binding}"
+        );
+
+        let stubbed = tempfile::tempdir().unwrap();
+        copy_dir(&root().join("examples/acceptance"), stubbed.path());
+        let target = stubbed.path().join(file);
+        if file.ends_with(".py") {
+            let mut text = std::fs::read_to_string(&target).unwrap();
+            text.push_str(stub);
+            std::fs::write(&target, text).unwrap();
+        } else {
+            std::fs::write(&target, stub).unwrap();
+        }
+        let (code, gate) = red(stubbed.path());
+        assert_eq!(
+            code,
+            Some(0),
+            "{binding}: a stub passes the red step: {gate}"
+        );
+        assert_eq!(gate["verdict"], "pass");
+        assert!(gate.get("unexpected_passes").is_none(), "{binding}: {gate}");
+    }
+}

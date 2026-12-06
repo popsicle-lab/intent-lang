@@ -7,7 +7,7 @@ use intent_lang_accept::binding::load_binding;
 use intent_lang_accept::codegen::{generate, GenRequest, Manifest, ManualItem};
 use intent_lang_accept::coverage::{check_coverage, load_coverage, CoverageFormat};
 use intent_lang_accept::report::{
-    build_report, BindingRun, ClauseStatus, GateMode, TestResult, Verdict,
+    build_report, BindingRun, ClauseStatus, Expect, GateMode, TestResult, Verdict,
 };
 
 const DEMO: &str = "../../examples/acceptance";
@@ -87,7 +87,13 @@ fn a_clause_manual_in_one_binding_is_covered_by_another() {
             results: &bb_results,
         },
     ];
-    let report = build_report("transfer.intent", &runs, &[], GateMode::Strict);
+    let report = build_report(
+        "transfer.intent",
+        &runs,
+        &[],
+        GateMode::Strict,
+        Expect::Pass,
+    );
     assert_eq!(
         status_and_sources(&report, "TransferSafe/debit"),
         (
@@ -129,7 +135,13 @@ fn a_failure_in_any_binding_fails_the_clause() {
             results: &go_results,
         },
     ];
-    let report = build_report("transfer.intent", &runs, &[], GateMode::Strict);
+    let report = build_report(
+        "transfer.intent",
+        &runs,
+        &[],
+        GateMode::Strict,
+        Expect::Pass,
+    );
     let debit = report
         .clauses
         .iter()
@@ -187,6 +199,7 @@ fn external_coverage_merges_by_clause_tag() {
         &[],
         &[e2e.clone(), sim.clone()],
         GateMode::Lenient,
+        Expect::Pass,
     );
     let statuses: Vec<(&str, ClauseStatus)> = report
         .clauses
@@ -216,7 +229,13 @@ fn external_coverage_merges_by_clause_tag() {
         manifest: &python,
         results: &results,
     }];
-    let report = build_report("transfer.intent", &runs, &[e2e, sim], GateMode::Strict);
+    let report = build_report(
+        "transfer.intent",
+        &runs,
+        &[e2e, sim],
+        GateMode::Strict,
+        Expect::Pass,
+    );
     assert_eq!(
         status_and_sources(&report, "TransferSafe/positive"),
         (
@@ -246,7 +265,7 @@ fn skipped_only_coverage_fails_strict_and_is_pending_in_lenient() {
     );
     let cov = load_coverage(&json).unwrap();
     let verdict = |mode| {
-        build_report("f", &[], std::slice::from_ref(&cov), mode)
+        build_report("f", &[], std::slice::from_ref(&cov), mode, Expect::Pass)
             .gate
             .verdict
     };
@@ -314,4 +333,50 @@ fn malformed_coverage_files_are_errors() {
             .to_string();
         assert!(err.contains(needle), "{name}: {err}");
     }
+}
+
+/// The red step: tests generated before the implementation must all fail.
+#[test]
+fn expect_fail_passes_only_when_every_generated_test_failed() {
+    let python = python_manifest();
+    let result = |name: &str, failure: Option<&str>| TestResult {
+        name: name.to_string(),
+        failure: failure.map(str::to_string),
+    };
+    let all_failed: Vec<TestResult> = python
+        .tests
+        .iter()
+        .map(|t| {
+            result(
+                &t.name,
+                Some("AttributeError: module has no attribute 'transfer'"),
+            )
+        })
+        .collect();
+    let mut one_passes = all_failed.clone();
+    one_passes[0] = result(&python.tests[0].name, None);
+
+    let gate = |results: &[TestResult], mode| {
+        let runs = [BindingRun {
+            manifest: &python,
+            results,
+        }];
+        build_report("transfer.intent", &runs, &[], mode, Expect::Fail).gate
+    };
+    let red = gate(&all_failed, GateMode::Strict);
+    assert_eq!(
+        (red.verdict, red.unexpected_passes.len()),
+        (Verdict::Pass, 0)
+    );
+    let red = gate(&all_failed, GateMode::Lenient);
+    assert_eq!(red.verdict, Verdict::Pass);
+
+    let green = gate(&one_passes, GateMode::Strict);
+    assert_eq!(green.verdict, Verdict::Fail);
+    assert_eq!(
+        green.unexpected_passes,
+        vec![format!("python:{}", python.tests[0].name)]
+    );
+    // Nothing ran: nothing was shown to fail.
+    assert_eq!(gate(&[], GateMode::Strict).verdict, Verdict::Fail);
 }

@@ -725,6 +725,7 @@
   },
   "gate": {
     "mode": "strict",
+    "expect": "pass",
     "verdict": "pass"
   }
 }
@@ -744,7 +745,9 @@
 
 特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 
-门禁：`strict` 下 `failed`、`manual_pending` 或 `skipped` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求类型检查失败）退出码 2。
+门禁：`strict` 下 `failed`、`manual_pending` 或 `skipped` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。
+
+`--expect fail`（`gate.expect: fail`）用于先写测试、后实现的规约流程：测试在实现之前生成，此刻应当全部失败。至少跑了一个生成的测试、且没有一个通过时 `verdict` 为 `pass`；否则为 `fail`，`gate.unexpected_passes` 列出已经通过的测试（`<绑定名>:<测试名>`，只在非空时出现）。外部覆盖与人工项不参与这一判定，子句的 `status` 照常如实报告。被测接口要先存在（Go、Rust 下用 `panic` / `todo!()` 占位），编译失败属于基础设施错误。基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求类型检查失败）退出码 2。
 
 每份绑定的清单写在 `<目录>/<绑定名>/acceptance_manifest.json`，绑定名取 `meta.name`（没写时是绑定文件名），多份绑定的名字必须不同。
 

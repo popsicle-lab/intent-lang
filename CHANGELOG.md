@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hand-written tests tagged with clause IDs: JUnit XML with `<property name="intent" value="…"/>` per
   test case, or `intent.external_coverage` JSON. A tag naming no clause is `B0008`, reported by
   `accept check --coverage` and stopping `accept run` with exit code 2.
+- **`accept run --expect fail`**: the red step of writing tests before the implementation. The gate
+  passes when at least one generated test ran and none passed; otherwise it fails and
+  `gate.unexpected_passes` names the tests that already pass. `gate` gains `expect`.
 - Regression fixtures: `examples/acceptance/go` and `examples/acceptance/rust` implement the same
   transfer as `bank_demo.py`, each with the defect `BANK_DEMO_BUGGY=1`; all three adapters must reach
   the same verdict on every clause with and without it.
