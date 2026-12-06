@@ -43,13 +43,25 @@ BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent [--bindi
 
 `--out`（默认 `intent-accept/`）下：
 
-- `acceptance_manifest.json` — 测试 ↔ 子句稳定 ID 映射；
-- `acceptance_report.json` — `intent.acceptance_report` 工件
+- `<绑定名>/acceptance_manifest.json` — 测试 ↔ 子句稳定 ID 映射，每份绑定一份
+  （绑定名：`python`、`go`、`rust`，取自 `meta.name`）；
+- `acceptance_report.json` — `intent.acceptance_report` 工件，所有绑定与外部覆盖按子句合并
   （schema 见 `docs/protocol/artifacts.md`）。
+
+三份绑定可以一次跑完、合并成一份报告，手写测试的结果用 `--coverage` 并入：
+
+```bash
+cd examples/acceptance
+intent accept run transfer.intent \
+  --binding transfer.intent.bind.toml \
+  --binding go/transfer.intent.bind.toml \
+  --binding rust/transfer.intent.bind.toml \
+  --coverage e2e-junit.xml
+```
 
 生成的测试（确定性产物，勿手改）：
 
-- Python：`<out>/test_acceptance.py`；
+- Python：`<out>/python/test_acceptance.py`；
 - Go：`go/transfer_intent_acceptance_test.go`（与被测代码同包）；
 - Rust：`rust/tests/transfer_intent_acceptance.rs`。
 

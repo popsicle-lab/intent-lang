@@ -10,4 +10,5 @@ pub mod adapter;
 pub mod binding;
 pub mod check;
 pub mod codegen;
+pub mod coverage;
 pub mod report;

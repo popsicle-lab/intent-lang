@@ -27,12 +27,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `intent accept check`: `B0007` for a form the adapter cannot generate (another adapter's
   `reject_signal`, an async fixture under `go-test`); `{world}` is a known placeholder only with a
   fixture; `enums.X` naming no enum is `B0002`.
+- **One report over several bindings** (R5 item 4): `accept run` and `accept gen` take `--binding`
+  repeatedly; `intent.acceptance_report` merges every binding's results by clause. A clause failing
+  in any binding fails; a clause passed in one binding and manual in another is covered.
+- **External coverage** (R13): `accept run --coverage <file>` (repeatable) merges results of
+  hand-written tests tagged with clause IDs: JUnit XML with `<property name="intent" value="…"/>` per
+  test case, or `intent.external_coverage` JSON. A tag naming no clause is `B0008`, reported by
+  `accept check --coverage` and stopping `accept run` with exit code 2.
 - Regression fixtures: `examples/acceptance/go` and `examples/acceptance/rust` implement the same
   transfer as `bank_demo.py`, each with the defect `BANK_DEMO_BUGGY=1`; all three adapters must reach
   the same verdict on every clause with and without it.
 
 ### Changed
 
+- `intent.acceptance_report`: `binding` and `adapter` are replaced by `sources[]` (bindings with their
+  adapter, tests run, machine clauses and manual items; external coverage files); every clause lists
+  `sources[]` with each source's verdict; `summary` gains `blocked` and `skipped`; a clause claimed
+  only by skipped external tests is `skipped`, which fails the strict gate.
+- Each binding's manifest (and the Python test file) is written to `<out>/<binding name>/`.
+- Python failure messages drop pytest's `AssertionError: ` prefix, so every adapter reports the same
+  `detail`.
 - `intent.acceptance_manifest` gains `binding_name` and `test_file`.
 - A clause that can be translated but ends up in no generated test (every case of it failed to
   render) is a manual item instead of disappearing from the report.

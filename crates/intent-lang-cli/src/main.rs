@@ -1,3 +1,4 @@
+mod accept;
 mod check;
 mod facts;
 mod symbols;
@@ -38,7 +39,7 @@ struct Cli {
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
-enum OutputFormat {
+pub(crate) enum OutputFormat {
     Text,
     Json,
 }
@@ -100,37 +101,48 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum AcceptCommands {
-    /// Validate a binding against the requirements without generating or
-    /// running anything: dead entries, unknown placeholders, unbound intents
+    /// Validate a binding (and external coverage tags) against the
+    /// requirements without generating or running anything: dead entries,
+    /// unknown placeholders, unbound intents, dangling clause tags
     Check {
         file: PathBuf,
         /// Binding file (defaults to <file>.bind.toml)
         #[arg(long)]
         binding: Option<PathBuf>,
+        /// External coverage (JUnit XML or intent.external_coverage JSON)
+        /// whose clause tags must name clauses of the requirements
+        /// (repeatable)
+        #[arg(long)]
+        coverage: Vec<PathBuf>,
         /// Intents with neither an `ops` nor a `manual` entry are errors
         #[arg(long)]
         strict: bool,
     },
-    /// Generate pytest file + manifest from .intent + binding (deterministic)
+    /// Generate tests + manifest from .intent + binding(s) (deterministic)
     Gen {
         file: PathBuf,
-        /// Binding file (defaults to <file>.bind.toml)
+        /// Binding file (repeatable; defaults to <file>.bind.toml)
         #[arg(long)]
-        binding: Option<PathBuf>,
-        /// Output directory for generated tests
+        binding: Vec<PathBuf>,
+        /// Output directory; each binding's manifest goes to <out>/<name>/
         #[arg(long, default_value = "intent-accept")]
         out: PathBuf,
     },
-    /// gen + run pytest + merge results into intent.acceptance_report
+    /// gen + run the tests of every binding + merge them and external
+    /// coverage by clause into one intent.acceptance_report
     Run {
         file: PathBuf,
-        /// Binding file (defaults to <file>.bind.toml)
+        /// Binding file (repeatable; defaults to <file>.bind.toml)
         #[arg(long)]
-        binding: Option<PathBuf>,
+        binding: Vec<PathBuf>,
+        /// External coverage: JUnit XML with `intent` properties, or
+        /// intent.external_coverage JSON (repeatable)
+        #[arg(long)]
+        coverage: Vec<PathBuf>,
         /// Output directory for generated tests and report
         #[arg(long, default_value = "intent-accept")]
         out: PathBuf,
-        /// Gate mode: strict (manual-pending fails too) or lenient
+        /// Gate mode: strict (manual-pending and skipped fail too) or lenient
         #[arg(long, value_enum, default_value_t = GateModeArg::Strict)]
         gate: GateModeArg,
     },
@@ -196,7 +208,13 @@ pub(crate) fn artifact<T: Serialize>(kind: &str, head: serde_json::Value, body: 
 }
 
 /// In JSON mode, failures are an `intent.error` artifact on stdout.
-fn fail(file: &std::path::Path, code: &str, message: String, line: usize, col: usize) -> ! {
+pub(crate) fn fail(
+    file: &std::path::Path,
+    code: &str,
+    message: String,
+    line: usize,
+    col: usize,
+) -> ! {
     if matches!(FORMAT.get(), Some(OutputFormat::Json)) {
         println!(
             "{}",
@@ -270,15 +288,29 @@ fn main() {
             AcceptCommands::Check {
                 file,
                 binding,
+                coverage,
                 strict,
-            } => cmd_accept_check(&file, binding, strict, cli.format),
-            AcceptCommands::Gen { file, binding, out } => cmd_accept_gen(&file, binding, &out),
+            } => accept::check(&file, binding, &coverage, strict, cli.format),
+            AcceptCommands::Gen { file, binding, out } => accept::gen(&file, binding, &out),
             AcceptCommands::Run {
                 file,
                 binding,
+                coverage,
                 out,
                 gate,
-            } => cmd_accept_run(&file, binding, &out, gate, cli.format),
+            } => accept::run(
+                &file,
+                accept::RunArgs {
+                    bindings: binding,
+                    coverage,
+                    out,
+                    gate: match gate {
+                        GateModeArg::Strict => intent_lang_accept::report::GateMode::Strict,
+                        GateModeArg::Lenient => intent_lang_accept::report::GateMode::Lenient,
+                    },
+                },
+                cli.format,
+            ),
         },
     }
 }
@@ -299,7 +331,7 @@ fn read_file(path: &PathBuf) -> String {
 
 /// Load a file with its imports resolved (the flattened program); exit on
 /// load or resolution errors.
-fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
+pub(crate) fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
     let mut loader = intent_lang_core::program::Loader::new();
     match intent_lang_core::program::resolve_file(&mut loader, path) {
         Ok(r) => {
@@ -710,320 +742,6 @@ fn cmd_explain(path: &PathBuf, target: &str, fmt: OutputFormat) {
                 println!();
             }
         },
-    }
-}
-
-// ── accept (RFC: executable-acceptance, M-A1) ───────────────────
-
-fn default_binding_path(file: &PathBuf) -> PathBuf {
-    let mut p = file.clone();
-    let name = p
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    p.set_file_name(format!("{name}.bind.toml"));
-    p
-}
-
-/// Shared front half of gen/run: parse, typecheck (errors are fatal —
-/// goal A is the gate for goal B), verify (V0020 must block acceptance),
-/// load binding, generate tests + manifest, write them to `out`.
-fn accept_generate(
-    file: &PathBuf,
-    binding_path: &PathBuf,
-    out: &PathBuf,
-) -> (
-    intent_lang_accept::codegen::Manifest,
-    PathBuf, // test file path
-) {
-    let prog = parse_or_die(file);
-    let diags = check_program(&prog);
-    let mut fatal = false;
-    for d in diags.iter().filter(|d| d.level == DiagLevel::Error) {
-        eprintln!("  {} {}", "❌".red(), d);
-        fatal = true;
-    }
-    if fatal {
-        eprintln!(
-            "\n  {} requirements must typecheck before acceptance (goal A gates goal B)",
-            "error:".red().bold()
-        );
-        process::exit(2);
-    }
-
-    let binding = match intent_lang_accept::binding::load_binding(binding_path) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("  {} {e}", "❌".red());
-            process::exit(2);
-        }
-    };
-    let check = intent_lang_accept::check::check_binding(&prog, &binding, false);
-    for f in &check.findings {
-        let icon = if f.level == "error" {
-            "❌".red()
-        } else {
-            "⚠️".yellow()
-        };
-        eprintln!(
-            "  {icon} {}[{}] {}: {}",
-            f.level, f.code, f.entry, f.message
-        );
-    }
-    if !check.ok {
-        eprintln!(
-            "\n  {} the binding does not match the requirements (see `intent accept check`)",
-            "error:".red().bold()
-        );
-        process::exit(2);
-    }
-
-    let gen =
-        match intent_lang_accept::codegen::generate(&intent_lang_accept::codegen::GenRequest {
-            prog: &prog,
-            binding: &binding,
-            intent_file: file,
-            binding_file: binding_path,
-            out_dir: out,
-        }) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("  {} {e}", "❌".red());
-                process::exit(2);
-            }
-        };
-
-    for dir in [Some(out.as_path()), gen.test_path.parent()]
-        .into_iter()
-        .flatten()
-    {
-        if let Err(e) = std::fs::create_dir_all(dir) {
-            eprintln!("  {} cannot create {}: {e}", "❌".red(), dir.display());
-            process::exit(2);
-        }
-    }
-    let write = |path: &std::path::Path, text: &str| {
-        if let Err(e) = std::fs::write(path, text) {
-            eprintln!("  {} cannot write {}: {e}", "❌".red(), path.display());
-            process::exit(2);
-        }
-    };
-    write(&gen.test_path, &gen.test_code);
-    write(
-        &out.join("acceptance_manifest.json"),
-        &artifact(
-            "intent.acceptance_manifest",
-            serde_json::json!({}),
-            &gen.manifest,
-        ),
-    );
-
-    (gen.manifest, gen.test_path)
-}
-
-fn cmd_accept_check(file: &PathBuf, binding: Option<PathBuf>, strict: bool, fmt: OutputFormat) {
-    let binding_path = binding.unwrap_or_else(|| default_binding_path(file));
-    let prog = parse_or_die(file);
-    let binding = match intent_lang_accept::binding::load_binding(&binding_path) {
-        Ok(b) => b,
-        Err(e) => {
-            if matches!(fmt, OutputFormat::Json) {
-                fail(&binding_path, "BINDING", e.to_string(), 1, 1);
-            }
-            eprintln!("  {} {e}", "❌".red());
-            process::exit(2);
-        }
-    };
-    let report = intent_lang_accept::check::check_binding(&prog, &binding, strict);
-    match fmt {
-        OutputFormat::Json => println!(
-            "{}",
-            artifact(
-                "intent.binding_check",
-                serde_json::json!({ "file": display(file), "binding": display(&binding_path), "strict": strict }),
-                &report,
-            )
-        ),
-        OutputFormat::Text => {
-            println!(
-                "\n  {} {} ↔ {}\n",
-                "Binding check".bold(),
-                file.display(),
-                binding_path.display().to_string().cyan()
-            );
-            for f in &report.findings {
-                let icon = if f.level == "error" {
-                    "❌".red()
-                } else {
-                    "⚠️".yellow()
-                };
-                println!(
-                    "  {icon} {}[{}] {}: {}",
-                    f.level,
-                    f.code,
-                    f.entry.bold(),
-                    f.message
-                );
-            }
-            let s = &report.summary;
-            println!(
-                "\n  {} {} op(s) bound, {} manual, {} unbound intent(s), {} dead entr(ies); {} error(s), {} warning(s)\n",
-                if report.ok { "✅".green() } else { "❌".red() },
-                s.ops_bound, s.manual, s.unbound_intents.len(), s.dead_entries, s.errors, s.warnings
-            );
-        }
-    }
-    if !report.ok {
-        process::exit(1);
-    }
-}
-
-fn cmd_accept_gen(file: &PathBuf, binding: Option<PathBuf>, out: &PathBuf) {
-    let binding_path = binding.unwrap_or_else(|| default_binding_path(file));
-    let (manifest, test_path) = accept_generate(file, &binding_path, out);
-
-    println!(
-        "\n  {} {} test(s), {} machine clause(s), {} manual item(s)",
-        "Generated".bold(),
-        manifest.tests.len().to_string().cyan(),
-        manifest.machine_clause_ids.len().to_string().cyan(),
-        manifest.manual_items.len().to_string().yellow()
-    );
-    println!("    tests:    {}", test_path.display());
-    println!(
-        "    manifest: {}",
-        out.join("acceptance_manifest.json").display()
-    );
-    if !manifest.manual_items.is_empty() {
-        println!(
-            "\n  {}",
-            "Manual checklist (D7 — never silently skipped):"
-                .yellow()
-                .bold()
-        );
-        for m in &manifest.manual_items {
-            println!("    • {} — {}", m.clause_id.yellow(), m.reason);
-        }
-    }
-    println!();
-}
-
-fn cmd_accept_run(
-    file: &PathBuf,
-    binding: Option<PathBuf>,
-    out: &PathBuf,
-    gate: GateModeArg,
-    fmt: OutputFormat,
-) {
-    use intent_lang_accept::report::{build_report, GateMode};
-
-    let binding_path = binding.unwrap_or_else(|| default_binding_path(file));
-    let (manifest, _) = accept_generate(file, &binding_path, out);
-
-    let results = match intent_lang_accept::adapter::run_tests(&manifest, out) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("  {} {e}", "❌".red());
-            process::exit(2);
-        }
-    };
-
-    let mode = match gate {
-        GateModeArg::Strict => GateMode::Strict,
-        GateModeArg::Lenient => GateMode::Lenient,
-    };
-    let report = build_report(&manifest, &results, mode);
-
-    let report_path = out.join("acceptance_report.json");
-    std::fs::write(
-        &report_path,
-        artifact("intent.acceptance_report", serde_json::json!({}), &report),
-    )
-    .expect("write report");
-
-    match fmt {
-        OutputFormat::Json => {
-            println!(
-                "{}",
-                artifact("intent.acceptance_report", serde_json::json!({}), &report)
-            );
-        }
-        OutputFormat::Text => {
-            println!(
-                "\n  {} {} — adapter {}\n",
-                "Acceptance".bold(),
-                report.file.cyan(),
-                report.adapter
-            );
-            for c in &report.clauses {
-                match c.status.as_str() {
-                    "passed" => println!(
-                        "  {} {} — passed ({} scenario(s))",
-                        "✅".green(),
-                        c.id.green(),
-                        c.scenarios
-                    ),
-                    "failed" => {
-                        println!(
-                            "  {} {} — {}",
-                            "❌".red(),
-                            c.id.red().bold(),
-                            "FAILED".red().bold()
-                        );
-                        if let Some(d) = &c.detail {
-                            println!("       {}", d);
-                        }
-                        if let Some(s) = &c.scenario {
-                            println!("       scenario: {s}");
-                        }
-                    }
-                    "blocked" => println!(
-                        "  {} {} — blocked ({})",
-                        "⚠️".yellow(),
-                        c.id.yellow(),
-                        c.reason.as_deref().unwrap_or("")
-                    ),
-                    _ => println!(
-                        "  {} {} — manual-pending ({})",
-                        "🟡".yellow(),
-                        c.id.yellow(),
-                        c.reason.as_deref().unwrap_or("")
-                    ),
-                }
-            }
-            if !report.goals.is_empty() {
-                println!("\n  {}", "Goals:".bold());
-                for g in &report.goals {
-                    println!(
-                        "    • {} — machine {}/{} passed, {} manual pending",
-                        g.name.cyan(),
-                        g.machine.passed,
-                        g.machine.total,
-                        g.manual.pending
-                    );
-                }
-            }
-            println!(
-                "\n  {} {} passed · {} failed · {} manual-pending · gate[{}] = {}\n",
-                "Summary:".bold(),
-                report.summary.passed.to_string().green(),
-                report.summary.failed.to_string().red(),
-                report.summary.manual_pending.to_string().yellow(),
-                report.gate.mode,
-                if report.gate.verdict == "pass" {
-                    report.gate.verdict.green().bold().to_string()
-                } else {
-                    report.gate.verdict.red().bold().to_string()
-                }
-            );
-            println!("    report: {}", report_path.display());
-            println!();
-        }
-    }
-
-    if report.gate.verdict == "fail" {
-        process::exit(1);
     }
 }
 

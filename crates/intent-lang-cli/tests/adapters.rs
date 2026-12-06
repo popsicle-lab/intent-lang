@@ -54,7 +54,7 @@ fn toolchain(binding: &str) -> bool {
     available
 }
 
-fn clause_statuses(scratch: &Path, binding: &str, buggy: bool) -> Vec<(String, String)> {
+fn run_report(scratch: &Path, binding: &str, buggy: bool) -> Value {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_intent"));
     cmd.current_dir(scratch)
         .args([
@@ -71,13 +71,16 @@ fn clause_statuses(scratch: &Path, binding: &str, buggy: bool) -> Vec<(String, S
         cmd.env("BANK_DEMO_BUGGY", "1");
     }
     let out = cmd.output().unwrap();
-    let report: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
             "{binding}: no report ({e}):\n{}\n{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         )
-    });
+    })
+}
+
+fn clause_statuses(report: &Value) -> Vec<(String, String)> {
     report["clauses"]
         .as_array()
         .unwrap()
@@ -136,15 +139,164 @@ fn every_adapter_reaches_the_same_clause_verdicts_on_the_transfer_fixture() {
             eprintln!("skipping {binding}: toolchain unavailable");
             continue;
         }
+        let report = run_report(scratch.path(), binding, false);
         assert_eq!(
-            clause_statuses(scratch.path(), binding, false),
+            clause_statuses(&report),
             clean,
             "{binding} without the defect"
         );
+        let report = run_report(scratch.path(), binding, true);
+        assert_eq!(clause_statuses(&report), buggy, "{binding} with the defect");
+        let debit = report["clauses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "TransferSafe/debit")
+            .unwrap();
         assert_eq!(
-            clause_statuses(scratch.path(), binding, true),
-            buggy,
-            "{binding} with the defect"
+            debit["detail"],
+            "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))",
+            "{binding}"
         );
     }
+}
+
+/// R5 item 4 + R13: the bindings of every available adapter and a JUnit file
+/// of hand-written tests in one run, one report merged by clause.
+#[test]
+fn one_run_merges_every_binding_and_external_coverage_by_clause() {
+    let scratch = tempfile::tempdir().unwrap();
+    copy_dir(&root().join("examples/acceptance"), scratch.path());
+    std::fs::write(
+        scratch.path().join("e2e.xml"),
+        r#"<testsuite name="e2e"><testcase name="test_transfer"><properties><property name="intent" value="TransferSafe/debit"/></properties></testcase></testsuite>"#,
+    )
+    .unwrap();
+    let bindings: Vec<(&str, &str)> = [
+        ("transfer.intent.bind.toml", "python"),
+        ("go/transfer.intent.bind.toml", "go"),
+        ("rust/transfer.intent.bind.toml", "rust"),
+    ]
+    .into_iter()
+    .filter(|(b, _)| toolchain(b))
+    .collect();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_intent"));
+    cmd.current_dir(scratch.path()).args([
+        "--format",
+        "json",
+        "accept",
+        "run",
+        "transfer.intent",
+        "--out",
+        "out",
+        "--coverage",
+        "e2e.xml",
+    ]);
+    for (b, _) in &bindings {
+        cmd.args(["--binding", b]);
+    }
+    let out = cmd.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    let mut expected_sources: Vec<String> = bindings.iter().map(|(_, n)| n.to_string()).collect();
+    let source_names: Vec<&str> = report["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    expected_sources.push("e2e.xml".to_string());
+    assert_eq!(source_names, expected_sources);
+
+    let debit = report["clauses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "TransferSafe/debit")
+        .unwrap();
+    let per_source: Vec<(&str, &str)> = debit["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["source"].as_str().unwrap(), s["status"].as_str().unwrap()))
+        .collect();
+    let expected: Vec<(&str, &str)> = expected_sources
+        .iter()
+        .map(|s| (s.as_str(), "passed"))
+        .collect();
+    assert_eq!(per_source, expected);
+    assert_eq!(debit["status"], "passed");
+    // Each binding's manifest has its own directory.
+    for (_, name) in &bindings {
+        assert!(
+            scratch
+                .path()
+                .join("out")
+                .join(name)
+                .join("acceptance_manifest.json")
+                .is_file(),
+            "{name}"
+        );
+    }
+}
+
+/// A coverage tag naming no clause stops the run before anything executes.
+#[test]
+fn dangling_coverage_tags_stop_the_run() {
+    let scratch = tempfile::tempdir().unwrap();
+    copy_dir(&root().join("examples/acceptance"), scratch.path());
+    std::fs::write(
+        scratch.path().join("t2.json"),
+        r#"{"kind": "intent.external_coverage", "results": [{"clause": "TransferSafe/refund", "test": "test_refund", "status": "passed"}]}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_intent"))
+        .current_dir(scratch.path())
+        .args([
+            "accept",
+            "run",
+            "transfer.intent",
+            "--out",
+            "out",
+            "--coverage",
+            "t2.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("B0008"), "{stderr}");
+    assert!(
+        !scratch.path().join("out").exists(),
+        "nothing may be generated"
+    );
+
+    let check = Command::new(env!("CARGO_BIN_EXE_intent"))
+        .current_dir(scratch.path())
+        .args([
+            "--format",
+            "json",
+            "accept",
+            "check",
+            "transfer.intent",
+            "--coverage",
+            "t2.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    let codes: Vec<&str> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, vec!["B0008"]);
 }

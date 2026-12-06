@@ -485,7 +485,9 @@ impl<'a> IntentPlan<'a> {
 
 // ── Generator ─────────────────────────────────────────────────
 
-pub(crate) fn slug(s: &str) -> String {
+/// Every character but ASCII letters and digits becomes `_`: test names,
+/// file and directory names derived from intent, scenario and binding names.
+pub fn slug(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()

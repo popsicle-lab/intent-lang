@@ -320,6 +320,17 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
     }
 }
 
+impl BindingCheck {
+    /// Add findings from other checks (external coverage tags) and recount.
+    pub fn with_findings(mut self, extra: Vec<Finding>) -> Self {
+        self.findings.extend(extra);
+        self.summary.errors = self.findings.iter().filter(|f| f.level == "error").count();
+        self.summary.warnings = self.findings.len() - self.summary.errors;
+        self.ok = self.summary.errors == 0;
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::placeholders;

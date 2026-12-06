@@ -607,11 +607,11 @@
 
 ## `intent.acceptance_manifest`
 
-**来源**：`intent accept gen <文件> [--binding <toml>] [--out <目录>]`，写到 `<目录>/acceptance_manifest.json`
+**来源**：`intent accept gen <文件> [--binding <toml>]... [--out <目录>]`，每份绑定写到 `<目录>/<绑定名>/acceptance_manifest.json`
 
 **用途**：生成的测试与子句的对照表；`accept run` 读它归并结果。测试的断言消息里带 `clause <ID>`，失败可以归属到子句。
 
-`adapter` 是 `python-pytest`、`go-test` 或 `rust-cargo`；`test_file` 是生成的测试文件（Python 写在 `--out` 目录，Go 写进绑定 `meta.target` 指向的包目录，Rust 写进 crate 的 `tests/`）；`tests[].name` 是测试运行器报告的名字；`binding_name` 取绑定的 `meta.name`，没写时是绑定文件名。
+`adapter` 是 `python-pytest`、`go-test` 或 `rust-cargo`；`test_file` 是生成的测试文件（Python 写在 `<目录>/<绑定名>/`，Go 写进绑定 `meta.target` 指向的包目录，Rust 写进 crate 的 `tests/`）；`tests[].name` 是测试运行器报告的名字；`binding_name` 取绑定的 `meta.name`，没写时是绑定文件名。
 
 ```json
 {
@@ -626,7 +626,7 @@
   "binding_file": "examples/acceptance/transfer.intent.bind.toml",
   "binding_name": "python",
   "adapter": "python-pytest",
-  "test_file": "intent-accept/test_acceptance.py",
+  "test_file": "intent-accept/python/test_acceptance.py",
   "tests": [
     {
       "name": "test_TransferSafe__example_0_____",
@@ -654,9 +654,9 @@
 
 ## `intent.acceptance_report`
 
-**来源**：`intent --format json accept run <文件> [--binding <toml>] [--out <目录>] [--gate strict|lenient]`，同时写到 `<目录>/acceptance_report.json`
+**来源**：`intent --format json accept run <文件> [--binding <toml>]... [--coverage <junit.xml|json>]... [--out <目录>] [--gate strict|lenient]`，同时写到 `<目录>/acceptance_report.json`
 
-**用途**：验收判定的证据。报告的主语是需求子句和 goal，不是测试函数。
+**用途**：验收判定的证据。报告的主语是需求子句和 goal，不是测试函数。一份报告对应一个 intent 文件，可以合并多个来源：每份绑定生成的测试（例如进程内一份、黑盒一份），以及手写测试的外部覆盖。
 
 ```json
 {
@@ -664,17 +664,41 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.4.0",
+    "commit": "0000000"
   },
   "file": "examples/acceptance/transfer.intent",
-  "binding": "examples/acceptance/transfer.intent.bind.toml",
-  "adapter": "python-pytest",
+  "sources": [
+    {
+      "kind": "binding",
+      "name": "python",
+      "file": "examples/acceptance/transfer.intent.bind.toml",
+      "adapter": "python-pytest",
+      "tests_run": 9,
+      "machine_clauses": 9,
+      "manual_items": 0
+    },
+    {
+      "kind": "external",
+      "name": "e2e",
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/coverage.json",
+      "format": "json",
+      "results": 1,
+      "untagged": 0
+    }
+  ],
   "clauses": [
     {
       "id": "TransferSafe/active",
       "status": "passed",
-      "scenarios": 2
+      "scenarios": 2,
+      "sources": [
+        {
+          "source": "python",
+          "status": "passed",
+          "scenarios": 2
+        }
+      ]
     }
   ],
   "goals": [
@@ -694,8 +718,10 @@
   "summary": {
     "passed": 9,
     "failed": 0,
+    "blocked": 0,
+    "skipped": 0,
     "manual_pending": 0,
-    "tests_run": 8
+    "tests_run": 9
   },
   "gate": {
     "mode": "strict",
@@ -704,23 +730,49 @@
 }
 ```
 
+`sources[]` 列出结果的来源。`kind: binding` 是一份绑定：`adapter`、`tests_run`，以及 `machine_clauses`（生成了测试的子句数）与 `manual_items`（人工项数），两者之比就是该适配器能机器检查的比例。`kind: external` 是一份外部覆盖：`format`（`junit` | `json`）、`results`（带子句标签的结果数）、`untagged`（JUnit 里没有子句标签、被忽略的用例数）。
+
+`clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源失败即 `failed`；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `blocked`、`skipped`、`manual-pending`。`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
+
 | `clauses[].status` | 含义 | 算作通过 |
 |---|---|---|
 | `passed` | 行使这条子句的所有场景都通过 | 是 |
 | `failed` | 至少一个场景失败（`detail`、`scenario` 定位） | — |
 | `blocked` | 从未被求值（同一测试里更早的断言先失败了），绝不显示为通过 | 否 |
+| `skipped` | 只有被跳过的外部用例声称覆盖它 | 否 |
 | `manual-pending` | 不能机器检查，进人工清单 | 否 |
-| `manual-confirmed` | 人工确认完成 | 人工 |
 
 特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 
-门禁：`strict` 下 `failed > 0` 或 `manual_pending > 0` 时退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。基础设施错误（pytest 缺失、绑定非法、需求类型检查失败）退出码 2。
+门禁：`strict` 下 `failed`、`manual_pending` 或 `skipped` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求类型检查失败）退出码 2。
+
+每份绑定的清单写在 `<目录>/<绑定名>/acceptance_manifest.json`，绑定名取 `meta.name`（没写时是绑定文件名），多份绑定的名字必须不同。
+
+### 外部覆盖（`--coverage`）
+
+手写测试（模拟、系统场景、浏览器测试）按子句 ID 打标签后，结果并进同一份报告。两种输入：
+
+- JUnit XML（`.xml`）：用例的 `<property name="intent" value="<子句 ID>"/>` 声明它覆盖的子句，可以有多个。pytest 用 `record_property("intent", "<子句 ID>")`；Playwright 的 JUnit reporter 会把 `type` 为 `intent` 的 annotation 写成这样的 property。没有标签的用例只计数。
+- JSON（`.json`），格式如下；`source` 可省略，省略时用文件名；`status` 是 `passed` | `failed` | `skipped`，`detail` 是失败原因。
+
+```text
+{
+  "kind": "intent.external_coverage",
+  "source": "e2e",
+  "results": [
+    { "clause": "TransferSafe/debit", "test": "test_transfer_end_to_end", "status": "passed" },
+    { "clause": "TransferSafe/funds", "test": "test_overdraft", "status": "failed", "detail": "accepted an overdraft" }
+  ]
+}
+```
+
+标签必须是需求里存在的 ID（子句 ID、`<Intent>/frame`、`<Intent>/example[i]`）。指向不存在的子句的标签是 `B0008` 错误：`accept check --coverage` 报出它，`accept run` 在生成任何测试之前以退出码 2 停下。
 
 ---
 
 ## `intent.binding_check`
 
-**来源**：`intent --format json accept check <文件> [--binding <toml>] [--strict]`
+**来源**：`intent --format json accept check <文件> [--binding <toml>] [--coverage <junit.xml|json>]... [--strict]`
 
 **用途**：不生成、不执行，只核对绑定文件与需求是否还对得上。需求改名或拆分后，旧名字会在绑定里变成死条目，新名字的 intent 因为没有操作绑定而变成人工项；两头都不报错，验收覆盖就悄悄缩水。`accept gen` / `accept run` 在生成前也跑这项检查，有错误时退出码 2。
 
@@ -759,11 +811,13 @@
 | 代码 | 级别 | 含义 |
 |---|---|---|
 | `B0001` | 错误 | `ops.X`：需求里没有 intent `X` |
-| `B0002` | 错误 | `types.T`：需求里没有类型 `T`（被导入的类型也算） |
-| `B0003` | 错误 | 模板占位符不是该类型的字段 / 该 intent 的参数；`read` 里只能用 `{self}` |
+| `B0002` | 错误 | `types.T` / `enums.E`：需求里没有类型 `T` / 枚举 `E`（被导入的也算） |
+| `B0003` | 错误 | 模板占位符不是该类型的字段 / 该 intent 的参数；`read` 里只能用 `{self}`，`variant` 里只能用 `{variant}`；有 `[fixture]` 时各模板还可以用 `{world}`（`setup` 除外） |
 | `B0004` | 错误 | `state."T.f"`：没有类型 `T`，或 `T` 没有字段 `f` |
 | `B0005` | 警告；`--strict` 下错误 | `@tobe` 或无标注的 intent 既没有 `ops` 也没有 `manual` 条目 |
 | `B0006` | 错误 | `manual.X`：没有 intent `X`，或 `X` 同时有 `ops` 条目 |
+| `B0007` | 错误 | 适配器生成不了的写法：另一个适配器的 `reject_signal`，`go-test` 下的 `async` 夹具 |
+| `B0008` | 错误 | `--coverage` 的子句标签指向需求里不存在的 ID（`entry` 是 `coverage."<来源>"`） |
 
 故意留给人工验收的 intent 写成 `[manual.X] reason = "…"`。`summary.dead_entries` 是指向不存在名字的条目数，`summary.unbound_intents` 是验收覆盖的缺口。退出码：`ok` 为 `true` 时 0，否则 1；绑定文件读不了或 TOML 非法时 2。
 

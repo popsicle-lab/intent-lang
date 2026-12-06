@@ -67,8 +67,8 @@ def main():
     out = {k: run(a) for k, a in COMMANDS.items()}
     with tempfile.TemporaryDirectory() as d:
         subprocess.run([INTENT, "accept", "gen", ACC, "--out", d], capture_output=True, check=True)
-        out["intent.acceptance_manifest"] = json.load(open(os.path.join(d, "acceptance_manifest.json")))
-        out["intent.acceptance_report"] = run(["accept", "run", ACC, "--out", d])
+        out["intent.acceptance_manifest"] = json.load(open(os.path.join(d, "python", "acceptance_manifest.json")))
+        out["intent.acceptance_report"] = run(["accept", "run", ACC, "--out", d, "--coverage", f"{F}/coverage.json"])
     print(json.dumps({k: trim(v) for k, v in out.items()}, ensure_ascii=False, indent=2))
 
 

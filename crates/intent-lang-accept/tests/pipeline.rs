@@ -3,7 +3,9 @@ use std::process::Command;
 
 use intent_lang_accept::binding::{load_binding, Adapter, RejectSignal};
 use intent_lang_accept::codegen::{generate, GenOutput, GenRequest};
-use intent_lang_accept::report::{build_report, parse_junit, GateMode, TestResult};
+use intent_lang_accept::report::{
+    build_report, parse_junit, BindingRun, ClauseStatus, GateMode, Outcome, TestResult, Verdict,
+};
 use intent_lang_syntax::parse;
 
 fn demo_dir() -> &'static Path {
@@ -112,21 +114,25 @@ fn report_attributes_failure_to_blamed_clause_only() {
         })
         .collect();
 
-    let report = build_report(&gen.manifest, &results, GateMode::Strict);
+    let runs = [BindingRun {
+        manifest: &gen.manifest,
+        results: &results,
+    }];
+    let report = build_report("transfer.intent", &runs, &[], GateMode::Strict);
     let debit = report
         .clauses
         .iter()
         .find(|c| c.id == "TransferSafe/debit")
         .unwrap();
-    assert_eq!(debit.status, "failed");
+    assert_eq!(debit.status, ClauseStatus::Failed);
     // credit passed in example tests, so it stays passed (evaluated there).
     let credit = report
         .clauses
         .iter()
         .find(|c| c.id == "TransferSafe/credit")
         .unwrap();
-    assert_eq!(credit.status, "passed");
-    assert_eq!(report.gate.verdict, "fail");
+    assert_eq!(credit.status, ClauseStatus::Passed);
+    assert_eq!(report.gate.verdict, Verdict::Fail);
 }
 
 #[test]
@@ -135,12 +141,20 @@ fn junit_parser_handles_pass_and_failure() {
 <testcase classname="t" name="test_ok" time="0.001" />
 <testcase classname="t" name="test_bad" time="0.002"><failure message="AssertionError: clause X/debit violated">trace</failure></testcase>
 </testsuite></testsuites>"#;
-    let results = parse_junit(xml);
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].name, "test_ok");
-    assert!(results[0].failure.is_none());
-    assert_eq!(results[1].name, "test_bad");
-    assert!(results[1].failure.as_ref().unwrap().contains("X/debit"));
+    let results: Vec<(String, Outcome)> = parse_junit(xml)
+        .into_iter()
+        .map(|c| (c.name, c.outcome))
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            ("test_ok".to_string(), Outcome::Passed),
+            (
+                "test_bad".to_string(),
+                Outcome::Failed("AssertionError: clause X/debit violated".to_string())
+            ),
+        ]
+    );
 }
 
 fn pytest_available() -> bool {
@@ -149,71 +163,6 @@ fn pytest_available() -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
-}
-
-/// M-A1 self-bootstrap acceptance criterion (RFC §5): with the seeded bug
-/// the report must attribute the failure to the exact ensure clause ID
-/// and the gate must fail. Skipped when python3/pytest is unavailable.
-#[test]
-fn seeded_bug_is_attributed_to_debit_clause() {
-    if !pytest_available() {
-        assert!(
-            std::env::var_os("INTENT_REQUIRE_PYTEST").is_none(),
-            "INTENT_REQUIRE_PYTEST is set but python3 -m pytest is unavailable"
-        );
-        eprintln!("skipping: python3/pytest not available");
-        return;
-    }
-    let scratch = tempfile::tempdir().unwrap();
-    let out = scratch.path();
-    let gen = gen_demo(out);
-    let test_file = out.join("test_acceptance.py");
-    std::fs::write(&test_file, &gen.test_code).unwrap();
-
-    let junit = out.join("junit.xml");
-    let status = Command::new("python3")
-        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
-        .arg(&test_file)
-        .arg(format!("--junit-xml={}", junit.display()))
-        .env("BANK_DEMO_BUGGY", "1")
-        .current_dir(out)
-        .output()
-        .unwrap();
-    assert_eq!(
-        status.status.code(),
-        Some(1),
-        "pytest should report failures"
-    );
-
-    let xml = std::fs::read_to_string(&junit).unwrap();
-    let results = parse_junit(&xml);
-    let report = build_report(&gen.manifest, &results, GateMode::Strict);
-
-    let debit = report
-        .clauses
-        .iter()
-        .find(|c| c.id == "TransferSafe/debit")
-        .expect("debit clause in report");
-    assert_eq!(
-        debit.status, "failed",
-        "bug must be attributed to TransferSafe/debit"
-    );
-    assert!(
-        debit
-            .detail
-            .as_ref()
-            .unwrap()
-            .contains("TransferSafe/debit"),
-        "failure detail should carry the clause ID"
-    );
-    // credit is only reached after debit passes → honest `blocked`, not green.
-    let credit = report
-        .clauses
-        .iter()
-        .find(|c| c.id == "TransferSafe/credit")
-        .unwrap();
-    assert_eq!(credit.status, "blocked");
-    assert_eq!(report.gate.verdict, "fail");
 }
 
 /// R11: dead binding entries and unbound intents are found statically.

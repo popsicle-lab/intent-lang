@@ -145,7 +145,8 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
                 .output()
                 .unwrap();
             serde_json::from_str(
-                &std::fs::read_to_string(scratch.join("acceptance_manifest.json")).unwrap(),
+                &std::fs::read_to_string(scratch.join("python").join("acceptance_manifest.json"))
+                    .unwrap(),
             )
             .unwrap()
         }
@@ -158,7 +159,15 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
                 eprintln!("skipping intent.acceptance_report: python3/pytest not available");
                 return None;
             }
-            intent(&["accept", "run", ACC, "--out", s])
+            intent(&[
+                "accept",
+                "run",
+                ACC,
+                "--out",
+                s,
+                "--coverage",
+                &format!("{F}/coverage.json"),
+            ])
         }
         other => {
             panic!("artifacts.md documents `{other}`, which this test does not know how to produce")

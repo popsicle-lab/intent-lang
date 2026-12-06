@@ -13,7 +13,7 @@ use super::{
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{Case, Expect, GenError, GenRequest, Lit, TExpr, Untranslatable};
-use crate::report::{parse_junit, TestResult};
+use crate::report::{parse_junit, Outcome, TestResult};
 
 pub(crate) struct Python;
 
@@ -272,6 +272,20 @@ impl Lang for Python {
             path: junit_path.clone(),
             source,
         })?;
-        Ok(parse_junit(&xml))
+        Ok(parse_junit(&xml)
+            .into_iter()
+            .map(|c| TestResult {
+                name: c.name,
+                failure: match c.outcome {
+                    Outcome::Passed => None,
+                    // Same message as the other adapters report.
+                    Outcome::Failed(m) => Some(match m.strip_prefix("AssertionError: ") {
+                        Some(rest) => rest.to_string(),
+                        None => m,
+                    }),
+                    Outcome::Skipped => Some("test skipped".to_string()),
+                },
+            })
+            .collect())
     }
 }
