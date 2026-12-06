@@ -2,7 +2,7 @@
 
 Status: M-A1 Implemented；M-A2 以 Agent Skills 形态落地
 （`.agents/skills/write-intent`、`.agents/skills/implement-testspec`，
-不再依赖 PLAN M4 的 intent-llm 基础设施）；M-A3 第二适配器待定
+不再依赖 PLAN M4 的 intent-llm 基础设施）；M-A3 在 0.4.0 落地（`go-test`、`rust-cargo`，见 §5 M-A3）
 Created: 2026-07-15
 Implemented: 2026-07-15 —— `intent-lang-accept` crate、`intent accept gen/run`、
 `.intent.bind.toml`、Z3 见证求解、`intent.acceptance_report` 工件与严格/宽松
@@ -363,6 +363,13 @@ error_type = "bank_demo.TransferError"
 - binding 格式与 codegen 模板抽象出 adapter trait；
 - intent-lang 对自己的代码验收（自举演示）。
 
+**落地（0.4.0）**：用例规划（输入、每个断言检查哪条子句、人工项）只做一次，适配器只负责
+写出与执行，一共三个：`python-pytest`、`go-test`、`rust-cargo`。`examples/acceptance/` 下同一份
+`transfer.intent` 有三份实现与三份绑定，各带一个可开关的注入缺陷；
+`crates/intent-lang-cli/tests/adapters.rs` 要求三个适配器在有无缺陷时逐子句结论一致。
+同时落地：binding 的 `[fixture]`（开放问题 4）、`[enums]`、`meta.name`，多份绑定与手写测试的
+外部覆盖按子句合并进一份报告，`--expect fail` 红灯模式。"intent-lang 对自己的代码验收"未做。
+
 ---
 
 ## 6. Non-goals
@@ -388,5 +395,7 @@ error_type = "bank_demo.TransferError"
    **大部分已关闭（rfc-modeling-integrity D5）**：`example` 块提供人挑的
    业务值作为 happy-path 首选数据，Z3 求解值只补边界和负面；
    剩余：边界/负面场景的非数值类型构造质量，实现时评估软约束方案；
-4. binding 中 fixture 的副作用管理（数据库、全局状态）：MVP 用纯内存 demo
-   回避，M-A2 前需要 setup/teardown 声明设计。
+4. ~~binding 中 fixture 的副作用管理（数据库、全局状态）：MVP 用纯内存 demo
+   回避，M-A2 前需要 setup/teardown 声明设计。~~
+   **已关闭（0.4.0）**：`[fixture] setup / teardown / async`，模板用 `{world}` 引用；
+   断言失败时 teardown 照样执行。

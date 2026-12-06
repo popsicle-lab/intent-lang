@@ -80,8 +80,10 @@ When verification fails, Z3 returns a **counterexample** — concrete variable v
   semantics (`modifies`), business-rule error paths (`require ... else reject`),
   specification by example (`example` blocks checked by Z3)
 - **Executable acceptance** — `intent accept gen/run`: Z3-solved test inputs +
-  a declarative binding file → deterministic pytest → clause-ID-attributed
-  acceptance report with a CI gate (see `examples/acceptance/`)
+  a declarative binding file → deterministic tests for pytest, `go test` or
+  `cargo test` → clause-ID-attributed acceptance report with a CI gate; several
+  bindings and hand-written tests tagged with clause IDs merge into one report
+  (see `examples/acceptance/`)
 - **Analysis tooling** — diff, impact, testspec, explain; JSON output for CI
 - **Visual exploration** — `intent-lang-visualizer` → Mermaid graphs & interactive HTML
 - **Domain plugins** — extend types and rules without changing the core language
@@ -102,8 +104,11 @@ intent testspec FILE.intent       # scenario rows for downstream test gen
 intent explain FILE TARGET        # plain-English summary of a declaration
 intent parse FILE.intent          # dump AST (debug)
 
-intent accept gen FILE.intent     # .intent + binding → deterministic pytest
+intent accept check FILE.intent   # binding (and --coverage tags) vs requirements, nothing run
+intent accept gen FILE.intent     # .intent + binding → deterministic pytest / go test / cargo test
 intent accept run FILE.intent     # run tests → clause-ID acceptance report + gate
+                                  #   --binding (repeatable), --coverage junit.xml|json,
+                                  #   --expect fail (tests written before the implementation)
 
 intent --format json check FILE   # machine-readable output for CI
 ```
