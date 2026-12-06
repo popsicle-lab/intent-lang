@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+Breaking: bindings name an adapter from three, `intent.acceptance_report` replaces `binding` /
+`adapter` with `sources[]`, and manifests move to `<out>/<binding name>/`. Python bindings written
+for 0.3 keep their syntax; `error_type` without `reject_signal = "raises"`, silently ignored before,
+is now an error.
+
 ### Added
 
 - **Acceptance adapters `go-test` and `rust-cargo`** next to `python-pytest`. What is tested (cases,
