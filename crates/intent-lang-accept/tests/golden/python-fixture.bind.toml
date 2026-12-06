@@ -1,0 +1,20 @@
+[meta]
+intent_file = "../../../../examples/acceptance/transfer.intent"
+adapter = "python-pytest"
+target = "bank_world"
+
+[fixture]
+setup = "await bank_world.open()"
+teardown = "await {world}.close()"
+async = true
+
+[types.Account]
+construct = "{world}.account(owner={owner}, balance={balance}, active={active})"
+
+[state."Account.balance"]
+read = "{world}.balance_of({self})"
+
+[ops.TransferSafe]
+call = "await {world}.transfer({sender}, {receiver}, {amount})"
+reject_signal = "raises"
+error_type = "bank_world.Rejected"

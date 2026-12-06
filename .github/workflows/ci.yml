@@ -20,11 +20,16 @@ jobs:
       - name: Install pytest (acceptance adapter)
         run: python3 -m pip install pytest
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
       - name: Run tests
         run: cargo test --workspace
         env:
           # The protocol and acceptance tests must not skip silently in CI.
           INTENT_REQUIRE_PYTEST: "1"
+          INTENT_REQUIRE_GO: "1"
 
       - name: Build release CLI
         run: cargo build --release -p intent-lang-cli

@@ -24,3 +24,7 @@ clap = { version = "4", features = ["derive"] }
 colored = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+# Scratch copies of the acceptance fixtures; runs never write into the tree.
+tempfile = "3.27"

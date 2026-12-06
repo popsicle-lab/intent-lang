@@ -1,16 +1,26 @@
-//! Deterministic pytest generation (D6): testspec + Z3 witnesses +
+//! Deterministic test generation (D6): testspec + Z3 witnesses +
 //! binding → test code. No LLM anywhere in this path — assertion logic
 //! is a mechanical, auditable translation of requirement clauses.
+//!
+//! This module decides *what* is tested: which cases exist, their inputs,
+//! which clause each assertion checks, what becomes a manual item. The
+//! adapters (`crate::adapter`) only decide how a case is written in their
+//! language, so every adapter tests the same clauses with the same data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
 
-use intent_lang_core::analysis::{clause_index, ClauseInfo, Executability};
+use intent_lang_core::analysis::{
+    clause_index, intent_lifecycle, ClauseInfo, Executability, Lifecycle,
+};
 use intent_lang_core::vcgen::intent_frame;
 use intent_lang_core::witness::{program_witnesses, ScenarioWitness, WitnessKind};
 use intent_lang_syntax::ast::*;
 use serde::{Deserialize, Serialize};
 
-use crate::binding::{fill_template, Binding};
+use crate::adapter::{lang, CaseCx};
+use crate::binding::{Adapter, Binding, OpBinding, RejectSignal};
 
 // ── Manifest: test ↔ clause mapping, written next to the tests ──
 
@@ -19,7 +29,12 @@ pub struct Manifest {
     pub kind: String,
     pub intent_file: String,
     pub binding_file: String,
-    pub adapter: String,
+    /// `meta.name`, else the binding file name; the source label of this
+    /// binding's results in a merged report.
+    pub binding_name: String,
+    pub adapter: Adapter,
+    /// Where the generated tests were written.
+    pub test_file: String,
     pub tests: Vec<TestEntry>,
     pub manual_items: Vec<ManualItem>,
     /// All machine clause IDs covered by at least one test.
@@ -30,6 +45,7 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TestEntry {
+    /// The name the test runner reports for this test.
     pub name: String,
     pub scenario: String,
     pub clause_ids: Vec<String>,
@@ -42,34 +58,305 @@ pub struct ManualItem {
     pub reason: String,
 }
 
+pub struct GenRequest<'a> {
+    pub prog: &'a Program,
+    pub binding: &'a Binding,
+    pub intent_file: &'a Path,
+    pub binding_file: &'a Path,
+    /// Where `python-pytest` writes its test file. `go-test` and
+    /// `rust-cargo` write into the package / crate named by `meta.target`.
+    pub out_dir: &'a Path,
+}
+
 pub struct GenOutput {
-    pub pytest_code: String,
+    pub test_path: PathBuf,
+    pub test_code: String,
     pub manifest: Manifest,
 }
 
-// ── Python expression translation ────────────────────────────
-
-struct PyCtx<'a> {
-    binding: &'a Binding,
-    /// param name → struct type name (None for scalars)
-    param_types: BTreeMap<String, Option<String>>,
-    enum_variants: Vec<String>,
+#[derive(Debug)]
+pub enum GenError {
+    /// A directory the generated tests refer to could not be resolved.
+    Resolve {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The Go package directory holds no non-test `.go` file with a
+    /// `package` clause, so the generated test cannot name its package.
+    GoPackage { dir: PathBuf },
 }
 
-impl<'a> PyCtx<'a> {
-    /// dotted state path `sender.balance` → binding key `Account.balance`
-    fn state_key(&self, path: &str) -> Option<String> {
-        let (param, field) = path.split_once('.')?;
-        let ty = self.param_types.get(param)?.as_ref()?;
-        Some(format!("{ty}.{field}"))
-    }
-
-    fn state_readable(&self, path: &str) -> bool {
-        self.state_key(path)
-            .map(|k| self.binding.state.contains_key(&k))
-            .unwrap_or(false)
+impl fmt::Display for GenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GenError::Resolve { path, source } => {
+                write!(f, "cannot resolve {}: {source}", path.display())
+            }
+            GenError::GoPackage { dir } => write!(
+                f,
+                "cannot find the package name of {}: no non-test .go file with a `package` clause",
+                dir.display()
+            ),
+        }
     }
 }
+
+impl std::error::Error for GenError {}
+
+/// Why one case or clause cannot be generated; it becomes a manual item.
+#[derive(Debug, Clone)]
+pub(crate) struct Untranslatable(pub String);
+
+impl Untranslatable {
+    pub(crate) fn new(reason: impl Into<String>) -> Self {
+        Untranslatable(reason.into())
+    }
+}
+
+// ── Adapter-neutral plan ──────────────────────────────────────
+
+/// The intent-level type of a value, which decides how adapters declare
+/// and convert it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ValueTy {
+    Int,
+    Bool,
+    Str,
+    Enum(String),
+    /// A struct, collection or other type with no literal form.
+    Other(String),
+}
+
+/// A concrete value of an intent type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Lit {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    /// `ty` is `None` when the variant name belongs to several enums.
+    Enum {
+        ty: Option<String>,
+        variant: String,
+    },
+    /// A field of a type without a literal form (a nested struct, a
+    /// collection) that no example or witness assigned.
+    Absent(String),
+}
+
+/// A readable piece of state: `sender.balance`, read through
+/// `state."Account.balance"`.
+pub(crate) struct StatePath<'a> {
+    /// Dotted path, also the key of Python snapshots.
+    pub path: String,
+    pub param: &'a str,
+    pub read: &'a str,
+    pub ty: ValueTy,
+}
+
+/// A clause expression with state reads resolved to snapshots.
+#[derive(Debug, Clone)]
+pub(crate) enum TExpr {
+    Lit(Lit),
+    Param(String),
+    Pre(String),
+    Post(String),
+    Bin(Box<TExpr>, BinOp, Box<TExpr>),
+    Not(Box<TExpr>),
+    Neg(Box<TExpr>),
+    Ite(Box<TExpr>, Box<TExpr>, Box<TExpr>),
+}
+
+/// One assertion. A failing assertion reports
+/// `clause <clause_id> violated: <message>`, which is how results are
+/// attributed back to clauses.
+#[derive(Debug, Clone)]
+pub(crate) struct Check {
+    pub clause_id: String,
+    pub expr: TExpr,
+    pub message: String,
+}
+
+pub(crate) enum InitValue<'a> {
+    Struct {
+        construct: &'a str,
+        fields: Vec<(&'a str, Lit)>,
+    },
+    Scalar(Lit),
+}
+
+pub(crate) struct Init<'a> {
+    pub param: &'a str,
+    pub value: InitValue<'a>,
+}
+
+pub(crate) enum Expect<'a> {
+    /// The call succeeds and every check holds afterwards.
+    Apply(Vec<Check>),
+    /// The call is rejected the way `signal` describes and every readable
+    /// path keeps its value.
+    Reject {
+        clause_id: String,
+        signal: &'a RejectSignal,
+    },
+}
+
+pub(crate) struct Case<'a> {
+    pub comment: String,
+    pub inits: Vec<Init<'a>>,
+    pub expect: Expect<'a>,
+}
+
+// ── Values ────────────────────────────────────────────────────
+
+struct Model<'a> {
+    enums: BTreeMap<&'a str, &'a [String]>,
+    /// variant → the enums declaring it
+    variant_owner: BTreeMap<&'a str, Vec<&'a str>>,
+    structs: BTreeMap<&'a str, &'a [Field]>,
+}
+
+impl<'a> Model<'a> {
+    fn new(prog: &'a Program) -> Self {
+        let mut m = Model {
+            enums: BTreeMap::new(),
+            variant_owner: BTreeMap::new(),
+            structs: BTreeMap::new(),
+        };
+        for d in &prog.declarations {
+            match &d.node {
+                Declaration::Enum(e) => {
+                    m.enums.insert(&e.name, &e.variants);
+                    for v in &e.variants {
+                        m.variant_owner.entry(v).or_default().push(&e.name);
+                    }
+                }
+                Declaration::Type(t) => {
+                    m.structs.insert(&t.name, &t.fields);
+                }
+                _ => {}
+            }
+        }
+        m
+    }
+
+    fn value_ty(&self, ty: &TypeExpr) -> ValueTy {
+        match ty {
+            TypeExpr::Named(n) => match n.as_str() {
+                "Int" => ValueTy::Int,
+                "Bool" => ValueTy::Bool,
+                "String" => ValueTy::Str,
+                other if self.enums.contains_key(other) => ValueTy::Enum(other.to_string()),
+                other => ValueTy::Other(other.to_string()),
+            },
+            other => ValueTy::Other(other.to_string()),
+        }
+    }
+
+    fn struct_of(&self, ty: &TypeExpr) -> Option<(&'a str, &'a [Field])> {
+        match ty {
+            TypeExpr::Named(n) => self
+                .structs
+                .get_key_value(n.as_str())
+                .map(|(k, v)| (*k, *v)),
+            _ => None,
+        }
+    }
+
+    fn enum_lit(&self, variant: &str) -> Lit {
+        let ty = match self.variant_owner.get(variant).map(Vec::as_slice) {
+            Some([only]) => Some(only.to_string()),
+            _ => None,
+        };
+        Lit::Enum {
+            ty,
+            variant: variant.to_string(),
+        }
+    }
+
+    /// `Status` in `Status.Pending`.
+    fn enum_named(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Ident(n) if self.enums.contains_key(n.as_str()) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    fn default_lit(&self, ty: &ValueTy) -> Lit {
+        match ty {
+            ValueTy::Int => Lit::Int(0),
+            ValueTy::Bool => Lit::Bool(false),
+            ValueTy::Str => Lit::Str("x".to_string()),
+            ValueTy::Enum(e) => match self.enums.get(e.as_str()).and_then(|vs| vs.first()) {
+                Some(v) => Lit::Enum {
+                    ty: Some(e.clone()),
+                    variant: v.clone(),
+                },
+                None => Lit::Absent(e.clone()),
+            },
+            ValueTy::Other(t) => Lit::Absent(t.clone()),
+        }
+    }
+
+    /// A Z3 model value (`-3`, `true`, `"ab"`, `Pending`) of type `ty`.
+    fn model_lit(&self, raw: &str, ty: &ValueTy) -> Result<Lit, Untranslatable> {
+        let t = raw.trim();
+        let bad = || {
+            Untranslatable::new(format!(
+                "witness value `{t}` is not a literal of the field's type"
+            ))
+        };
+        match ty {
+            ValueTy::Int => t.parse().map(Lit::Int).map_err(|_| bad()),
+            ValueTy::Bool => match t {
+                "true" => Ok(Lit::Bool(true)),
+                "false" => Ok(Lit::Bool(false)),
+                _ => Err(bad()),
+            },
+            ValueTy::Str => t
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .map(|s| Lit::Str(s.replace("\"\"", "\"")))
+                .ok_or_else(bad),
+            ValueTy::Enum(e) => {
+                let variant = t.rsplit('.').next().unwrap_or(t);
+                Ok(Lit::Enum {
+                    ty: Some(e.clone()),
+                    variant: variant.to_string(),
+                })
+            }
+            ValueTy::Other(_) => Err(bad()),
+        }
+    }
+
+    /// An `example` value: a literal expression of type `ty`.
+    fn example_lit(&self, e: &Spanned<Expr>, ty: &ValueTy) -> Result<Lit, Untranslatable> {
+        let lit = match (&e.node, ty) {
+            (Expr::Paren(inner), _) => return self.example_lit(inner, ty),
+            (Expr::IntLit(v), ValueTy::Int) => Some(Lit::Int(*v)),
+            (Expr::UnaryOp(UnaryOp::Neg, inner), ValueTy::Int) => match &inner.node {
+                Expr::IntLit(v) => Some(Lit::Int(-v)),
+                _ => None,
+            },
+            (Expr::BoolLit(b), ValueTy::Bool) => Some(Lit::Bool(*b)),
+            (Expr::StringLit(s), ValueTy::Str) => Some(Lit::Str(s.clone())),
+            (Expr::Ident(v), ValueTy::Enum(en)) | (Expr::FieldAccess(_, v), ValueTy::Enum(en)) => {
+                Some(Lit::Enum {
+                    ty: Some(en.clone()),
+                    variant: v.clone(),
+                })
+            }
+            _ => None,
+        };
+        lit.ok_or_else(|| {
+            Untranslatable::new(format!(
+                "example value `{}` is not a literal of the field's type",
+                intent_lang_core::analysis::expr_to_text(e)
+            ))
+        })
+    }
+}
+
+// ── Expression translation ────────────────────────────────────
 
 fn flatten_path(e: &Expr) -> Option<String> {
     match e {
@@ -80,336 +367,211 @@ fn flatten_path(e: &Expr) -> Option<String> {
     }
 }
 
-/// Translate a clause expression into a Python expression over
-/// `pre[...]`, `post[...]` snapshots and parameter variables.
-/// Err(reason) ⇒ the clause is not machine-checkable with this binding.
-fn expr_to_py(ctx: &PyCtx, e: &Spanned<Expr>) -> Result<String, String> {
-    match &e.node {
-        Expr::IntLit(v) => Ok(v.to_string()),
-        Expr::BoolLit(b) => Ok(if *b { "True" } else { "False" }.to_string()),
-        Expr::StringLit(s) => Ok(format!("{s:?}")),
-        Expr::Ident(n) => {
-            if ctx.param_types.contains_key(n) {
-                Ok(py_ident(n))
-            } else if ctx.enum_variants.contains(n) {
-                // Enums are represented as their variant name (string).
-                Ok(format!("{n:?}"))
-            } else {
-                Err(format!("unknown identifier `{n}`"))
+/// The value a case assigns to a dotted path or parameter name, if any.
+type ValueOf<'f> = dyn Fn(&str, &ValueTy) -> Option<Result<Lit, Untranslatable>> + 'f;
+
+struct IntentPlan<'a> {
+    intent: &'a IntentDecl,
+    op: &'a OpBinding,
+    params: BTreeSet<&'a str>,
+    paths: Vec<StatePath<'a>>,
+}
+
+impl<'a> IntentPlan<'a> {
+    fn readable(&self, path: &str) -> bool {
+        self.paths.iter().any(|p| p.path == path)
+    }
+
+    fn texpr(&self, model: &Model, e: &Spanned<Expr>) -> Result<TExpr, Untranslatable> {
+        let rec = |x: &Spanned<Expr>| self.texpr(model, x).map(Box::new);
+        match &e.node {
+            Expr::IntLit(v) => Ok(TExpr::Lit(Lit::Int(*v))),
+            Expr::BoolLit(b) => Ok(TExpr::Lit(Lit::Bool(*b))),
+            Expr::StringLit(s) => Ok(TExpr::Lit(Lit::Str(s.clone()))),
+            Expr::Ident(n) if self.params.contains(n.as_str()) => Ok(TExpr::Param(n.clone())),
+            Expr::Ident(n) if model.variant_owner.contains_key(n.as_str()) => {
+                Ok(TExpr::Lit(model.enum_lit(n)))
             }
-        }
-        Expr::Prime(inner) => {
-            let path = flatten_path(&inner.node)
-                .ok_or_else(|| "primed non-path expression".to_string())?;
-            if ctx.state_readable(&path) {
-                Ok(format!("post[{path:?}]"))
-            } else {
-                Err(format!("state `{path}` not observable in binding"))
+            Expr::Ident(n) => Err(Untranslatable::new(format!("unknown identifier `{n}`"))),
+            Expr::FieldAccess(base, variant) if model.enum_named(&base.node).is_some() => {
+                Ok(TExpr::Lit(Lit::Enum {
+                    ty: model.enum_named(&base.node),
+                    variant: variant.clone(),
+                }))
             }
-        }
-        Expr::FieldAccess(..) => {
-            let path = flatten_path(&e.node).ok_or_else(|| "complex field access".to_string())?;
-            if ctx.state_readable(&path) {
-                Ok(format!("pre[{path:?}]"))
-            } else {
-                Err(format!("state `{path}` not observable in binding"))
+            Expr::Prime(inner) => {
+                let path = flatten_path(&inner.node)
+                    .ok_or_else(|| Untranslatable::new("primed non-path expression"))?;
+                if self.readable(&path) {
+                    Ok(TExpr::Post(path))
+                } else {
+                    Err(Untranslatable::new(format!(
+                        "state `{path}` not observable in binding"
+                    )))
+                }
             }
+            Expr::FieldAccess(..) => {
+                let path = flatten_path(&e.node)
+                    .ok_or_else(|| Untranslatable::new("complex field access"))?;
+                if self.readable(&path) {
+                    Ok(TExpr::Pre(path))
+                } else {
+                    Err(Untranslatable::new(format!(
+                        "state `{path}` not observable in binding"
+                    )))
+                }
+            }
+            Expr::BinOp(l, op, r) => Ok(TExpr::Bin(rec(l)?, *op, rec(r)?)),
+            Expr::UnaryOp(UnaryOp::Not, o) => Ok(TExpr::Not(rec(o)?)),
+            Expr::UnaryOp(UnaryOp::Neg, o) => Ok(TExpr::Neg(rec(o)?)),
+            Expr::IfThenElse(c, t, el) => Ok(TExpr::Ite(rec(c)?, rec(t)?, rec(el)?)),
+            Expr::Paren(inner) => self.texpr(model, inner),
+            Expr::Forall(..) | Expr::Exists(..) => {
+                Err(Untranslatable::new("quantifier (D7: manual)"))
+            }
+            Expr::Call(name, _) => Err(Untranslatable::new(format!(
+                "function call `{name}` not translatable"
+            ))),
+            Expr::Index(..) => Err(Untranslatable::new("Seq/Set indexing not supported")),
         }
-        Expr::BinOp(l, op, r) => {
-            let pl = expr_to_py(ctx, l)?;
-            let pr = expr_to_py(ctx, r)?;
-            let py = match op {
-                BinOp::Add => format!("({pl} + {pr})"),
-                BinOp::Sub => format!("({pl} - {pr})"),
-                BinOp::Mul => format!("({pl} * {pr})"),
-                // SMT `div` is euclidean; Python `//` floors. They agree
-                // for non-negative operands, which covers our Int models.
-                BinOp::Div => format!("({pl} // {pr})"),
-                BinOp::Mod => format!("({pl} % {pr})"),
-                BinOp::Eq => format!("({pl} == {pr})"),
-                BinOp::Neq => format!("({pl} != {pr})"),
-                BinOp::Lt => format!("({pl} < {pr})"),
-                BinOp::Le => format!("({pl} <= {pr})"),
-                BinOp::Gt => format!("({pl} > {pr})"),
-                BinOp::Ge => format!("({pl} >= {pr})"),
-                BinOp::And => format!("({pl} and {pr})"),
-                BinOp::Or => format!("({pl} or {pr})"),
-                BinOp::Implies => format!("((not {pl}) or {pr})"),
+    }
+
+    /// Initial values of every parameter from `values` (dotted path or
+    /// parameter name → value), defaults for the rest.
+    fn inits(
+        &self,
+        model: &Model<'a>,
+        binding: &'a Binding,
+        value_of: &ValueOf,
+    ) -> Result<Vec<Init<'a>>, Untranslatable> {
+        let mut out = Vec::new();
+        for p in &self.intent.params {
+            let value = match model.struct_of(&p.ty) {
+                Some((tn, fields)) => {
+                    let tb = binding
+                        .types
+                        .get(tn)
+                        .ok_or_else(|| Untranslatable::new(format!("no types.{tn} binding")))?;
+                    let mut lits = Vec::new();
+                    for f in fields {
+                        let ty = model.value_ty(&f.ty);
+                        let lit = match value_of(&format!("{}.{}", p.name, f.name), &ty) {
+                            Some(v) => v?,
+                            None => model.default_lit(&ty),
+                        };
+                        lits.push((f.name.as_str(), lit));
+                    }
+                    InitValue::Struct {
+                        construct: &tb.construct,
+                        fields: lits,
+                    }
+                }
+                None => {
+                    let ty = model.value_ty(&p.ty);
+                    InitValue::Scalar(match value_of(&p.name, &ty) {
+                        Some(v) => v?,
+                        None => model.default_lit(&ty),
+                    })
+                }
             };
-            Ok(py)
+            out.push(Init {
+                param: &p.name,
+                value,
+            });
         }
-        Expr::UnaryOp(op, o) => {
-            let po = expr_to_py(ctx, o)?;
-            Ok(match op {
-                UnaryOp::Not => format!("(not {po})"),
-                UnaryOp::Neg => format!("(-{po})"),
-            })
-        }
-        Expr::IfThenElse(c, t, el) => {
-            let pc = expr_to_py(ctx, c)?;
-            let pt = expr_to_py(ctx, t)?;
-            let pe = expr_to_py(ctx, el)?;
-            Ok(format!("({pt} if {pc} else {pe})"))
-        }
-        Expr::Paren(inner) => expr_to_py(ctx, inner),
-        Expr::Forall(..) | Expr::Exists(..) => Err("quantifier (D7: manual)".to_string()),
-        Expr::Call(name, _) => Err(format!("function call `{name}` not translatable")),
-        Expr::Index(..) => Err("Seq/Set indexing not supported in M-A1".to_string()),
-    }
-}
-
-// ── Value rendering ───────────────────────────────────────────
-
-/// Render a Z3 model value (or example literal text) as a Python literal.
-fn py_value(raw: &str) -> String {
-    let t = raw.trim();
-    if t == "true" {
-        return "True".to_string();
-    }
-    if t == "false" {
-        return "False".to_string();
-    }
-    if t.parse::<i64>().is_ok() {
-        return t.to_string();
-    }
-    if t.starts_with('"') && t.ends_with('"') {
-        return t.to_string();
-    }
-    // Enum variant or opaque symbol → string literal.
-    format!("{t:?}")
-}
-
-fn default_value(field_ty: &TypeExpr, enums: &BTreeMap<String, Vec<String>>) -> String {
-    match field_ty {
-        TypeExpr::Named(n) => match n.as_str() {
-            "Int" => "0".to_string(),
-            "Bool" => "False".to_string(),
-            "String" => "\"x\"".to_string(),
-            other => enums
-                .get(other)
-                .and_then(|vs| vs.first())
-                .map(|v| format!("{v:?}"))
-                .unwrap_or_else(|| "None".to_string()),
-        },
-        _ => "None".to_string(),
+        Ok(out)
     }
 }
 
 // ── Generator ─────────────────────────────────────────────────
 
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
 }
 
-/// A requirement parameter name may collide with a Python hard keyword
-/// (e.g. `from` in `TransferTicket`); emit a safe local identifier so the
-/// generated test is valid Python. Dict keys / clause paths are unaffected.
-fn py_ident(name: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
-        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
-        "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
-        "try", "while", "with", "yield",
-    ];
-    if KEYWORDS.contains(&name) {
-        format!("{name}_")
-    } else {
-        name.to_string()
+/// Collects tests and manual items while the cases of one file are built.
+struct Sink {
+    code: String,
+    tests: Vec<TestEntry>,
+    manual: Vec<ManualItem>,
+}
+
+impl Sink {
+    fn manual(&mut self, clause_ids: &[String], reason: &str) {
+        self.manual.extend(clause_ids.iter().map(|id| ManualItem {
+            clause_id: id.clone(),
+            reason: reason.to_string(),
+        }));
     }
 }
 
-struct IntentGen<'a> {
-    intent: &'a IntentDecl,
-    infos: Vec<&'a ClauseInfo>,
-    ctx: PyCtx<'a>,
-    /// Fields (dotted paths) with a readable state binding.
-    readable_paths: Vec<String>,
-}
-
-pub fn generate(
-    prog: &Program,
-    binding: &Binding,
-    intent_file: &str,
-    binding_file: &str,
-    // Directories put on sys.path, highest precedence first, so the target
-    // module resolves: the binding file's directory (where the wiring lives),
-    // then the intent file's.
-    module_dirs: &[String],
-) -> GenOutput {
+pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
+    let GenRequest { prog, binding, .. } = *req;
+    let lang = lang(binding.meta.adapter);
     let index = clause_index(prog);
     let witnesses = program_witnesses(prog);
+    let model = Model::new(prog);
 
-    let enums: BTreeMap<String, Vec<String>> = prog
-        .declarations
-        .iter()
-        .filter_map(|d| match &d.node {
-            Declaration::Enum(e) => Some((e.name.clone(), e.variants.clone())),
-            _ => None,
-        })
-        .collect();
-    let enum_variants: Vec<String> = enums.values().flatten().cloned().collect();
-    let struct_fields: BTreeMap<String, Vec<Field>> = prog
-        .declarations
-        .iter()
-        .filter_map(|d| match &d.node {
-            Declaration::Type(t) => Some((t.name.clone(), t.fields.clone())),
-            _ => None,
-        })
-        .collect();
-
-    let mut code = String::new();
-    code.push_str(&format!(
-        "# Generated by `intent accept gen` — DO NOT EDIT.\n\
-         # Source:  {intent_file}\n\
-         # Binding: {binding_file}\n\
-         # Assertions are mechanical translations of requirement clauses;\n\
-         # each assert message carries the stable clause ID it checks.\n\
-         import sys\n",
-    ));
-    for dir in module_dirs.iter().rev() {
-        code.push_str(&format!("sys.path.insert(0, {dir:?})\n"));
-    }
-    code.push_str(&format!(
-        "import pytest\n\
-         import {target}\n\n",
-        target = binding.meta.target
-    ));
-
-    let mut tests: Vec<TestEntry> = Vec::new();
-    let mut manual: Vec<ManualItem> = Vec::new();
-    let mut machine_ids: Vec<String> = Vec::new();
+    let mut sink = Sink {
+        code: String::new(),
+        tests: Vec::new(),
+        manual: Vec::new(),
+    };
 
     for d in &prog.declarations {
         let Declaration::Intent(intent) = &d.node else {
             continue;
         };
         // asis intents are legacy track — skip acceptance.
-        if intent_lang_core::analysis::intent_lifecycle(intent)
-            == intent_lang_core::analysis::Lifecycle::AsIs
-        {
+        if intent_lifecycle(intent) == Lifecycle::AsIs {
             continue;
         }
-
         let infos: Vec<&ClauseInfo> = index.iter().filter(|c| c.owner == intent.name).collect();
-
         let Some(op) = binding.ops.get(&intent.name) else {
-            for c in &infos {
-                manual.push(ManualItem {
-                    clause_id: c.id.clone(),
-                    reason: format!("no ops.{} binding — operation not mapped", intent.name),
-                });
-            }
+            let ids: Vec<String> = infos.iter().map(|c| c.id.clone()).collect();
+            sink.manual(
+                &ids,
+                &format!("no ops.{} binding — operation not mapped", intent.name),
+            );
             continue;
         };
 
-        let param_types: BTreeMap<String, Option<String>> = intent
-            .params
-            .iter()
-            .map(|p| {
-                let ty = match &p.ty {
-                    TypeExpr::Named(n) if struct_fields.contains_key(n) => Some(n.clone()),
-                    _ => None,
-                };
-                (p.name.clone(), ty)
-            })
-            .collect();
-
-        let ctx = PyCtx {
-            binding,
-            param_types,
-            enum_variants: enum_variants.clone(),
-        };
-
-        // Readable state paths for snapshots.
-        let mut readable_paths = Vec::new();
+        let mut paths = Vec::new();
         for p in &intent.params {
-            if let TypeExpr::Named(tn) = &p.ty {
-                if let Some(fields) = struct_fields.get(tn) {
-                    for f in fields {
-                        let path = format!("{}.{}", p.name, f.name);
-                        if ctx.state_readable(&path) {
-                            readable_paths.push(path);
-                        }
-                    }
-                }
-            }
-        }
-
-        let gen = IntentGen {
-            intent,
-            infos,
-            ctx,
-            readable_paths,
-        };
-
-        // Quantified clauses → manual items (D7).
-        for c in &gen.infos {
-            if c.executability == Executability::Manual {
-                manual.push(ManualItem {
-                    clause_id: c.id.clone(),
-                    reason: "quantified clause — manual until `state` semantics land (D7)"
-                        .to_string(),
-                });
-            }
-        }
-
-        let iw = witnesses.iter().find(|w| w.intent == intent.name);
-
-        // D5/D8 data source order: example blocks first (human-picked
-        // business values), then Z3 witnesses for boundary/negative.
-        let mut example_no = 0usize;
-        for ed in &prog.declarations {
-            let Declaration::Example(ex) = &ed.node else {
+            let Some((tn, fields)) = model.struct_of(&p.ty) else {
                 continue;
             };
-            if ex.intent != intent.name {
-                continue;
-            }
-            emit_example_test(
-                &mut code,
-                &mut tests,
-                &mut manual,
-                &mut machine_ids,
-                &gen,
-                op,
-                ex,
-                example_no,
-                &struct_fields,
-                &enums,
-            );
-            example_no += 1;
-        }
-
-        if let Some(iw) = iw {
-            for sc in &iw.scenarios {
-                emit_witness_test(
-                    &mut code,
-                    &mut tests,
-                    &mut manual,
-                    &mut machine_ids,
-                    &gen,
-                    op,
-                    sc,
-                    &struct_fields,
-                    &enums,
-                );
-            }
-            for u in &iw.unsolved {
-                // Witness solving failures worth surfacing as manual items.
-                if !u.starts_with("violates") || u.contains("unknown") {
-                    manual.push(ManualItem {
-                        clause_id: format!("{}/witness", intent.name),
-                        reason: u.clone(),
+            for f in fields {
+                if let Some(sb) = binding.state.get(&format!("{tn}.{}", f.name)) {
+                    paths.push(StatePath {
+                        path: format!("{}.{}", p.name, f.name),
+                        param: &p.name,
+                        read: &sb.read,
+                        ty: model.value_ty(&f.ty),
                     });
                 }
             }
         }
+        let plan = IntentPlan {
+            intent,
+            op,
+            params: intent.params.iter().map(|p| p.name.as_str()).collect(),
+            paths,
+        };
+        let witness = witnesses.iter().find(|w| w.intent == intent.name);
+        gen_intent(req, &model, &plan, &infos, witness, &mut sink);
     }
 
+    let mut machine_ids: Vec<String> = sink
+        .tests
+        .iter()
+        .flat_map(|t| t.clause_ids.iter().cloned())
+        .collect();
     machine_ids.sort();
     machine_ids.dedup();
+    let mut manual = sink.manual;
     manual.sort_by(|a, b| a.clause_id.cmp(&b.clause_id).then(a.reason.cmp(&b.reason)));
     manual.dedup_by(|a, b| a.clause_id == b.clause_id && a.reason == b.reason);
 
@@ -417,312 +579,199 @@ pub fn generate(
     let mut goal_clauses: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for d in &prog.declarations {
         if let Declaration::Goal(g) = &d.node {
-            let mut ids = Vec::new();
-            for owner in &g.realized_by {
-                for c in index.iter().filter(|c| &c.owner == owner) {
-                    ids.push(c.id.clone());
-                }
-            }
+            let ids = g
+                .realized_by
+                .iter()
+                .flat_map(|owner| index.iter().filter(move |c| &c.owner == owner))
+                .map(|c| c.id.clone())
+                .collect();
             goal_clauses.insert(g.name.clone(), ids);
         }
     }
 
-    GenOutput {
-        pytest_code: code,
+    let test_path = lang.test_path(req);
+    let test_code = lang.file(req, &sink.code)?;
+    Ok(GenOutput {
         manifest: Manifest {
             kind: "intent.acceptance_manifest".to_string(),
-            intent_file: intent_file.to_string(),
-            binding_file: binding_file.to_string(),
-            adapter: binding.meta.adapter.clone(),
-            tests,
+            intent_file: req.intent_file.to_string_lossy().replace('\\', "/"),
+            binding_file: req.binding_file.to_string_lossy().replace('\\', "/"),
+            binding_name: binding.name(req.binding_file),
+            adapter: binding.meta.adapter,
+            test_file: test_path.to_string_lossy().replace('\\', "/"),
+            tests: sink.tests,
             manual_items: manual,
             machine_clause_ids: machine_ids,
             goal_clauses,
         },
-    }
+        test_path,
+        test_code,
+    })
 }
 
-/// Build constructor lines for all params, given a value map
-/// (dotted path / param name → raw value text).
-fn emit_constructors(
-    gen: &IntentGen,
-    values: &BTreeMap<String, String>,
-    struct_fields: &BTreeMap<String, Vec<Field>>,
-    enums: &BTreeMap<String, Vec<String>>,
-) -> Result<String, String> {
-    let mut out = String::new();
-    for p in &gen.intent.params {
-        match &p.ty {
-            TypeExpr::Named(tn) if struct_fields.contains_key(tn) => {
-                let tb = gen
-                    .ctx
-                    .binding
-                    .types
-                    .get(tn)
-                    .ok_or_else(|| format!("no types.{tn} binding"))?;
-                let mut fills = BTreeMap::new();
-                for f in &struct_fields[tn] {
-                    let path = format!("{}.{}", p.name, f.name);
-                    let v = values
-                        .get(&path)
-                        .map(|raw| py_value(raw))
-                        .unwrap_or_else(|| default_value(&f.ty, enums));
-                    fills.insert(f.name.clone(), v);
-                }
-                out.push_str(&format!(
-                    "    {} = {}\n",
-                    py_ident(&p.name),
-                    fill_template(&tb.construct, &fills)
-                ));
-            }
-            _ => {
-                let v = values
-                    .get(&p.name)
-                    .map(|raw| py_value(raw))
-                    .unwrap_or_else(|| "0".to_string());
-                out.push_str(&format!("    {} = {}\n", py_ident(&p.name), v));
-            }
-        }
-    }
-    Ok(out)
-}
+fn gen_intent(
+    req: &GenRequest,
+    model: &Model,
+    plan: &IntentPlan,
+    infos: &[&ClauseInfo],
+    witness: Option<&intent_lang_core::witness::IntentWitnesses>,
+    sink: &mut Sink,
+) {
+    let binding = req.binding;
+    let intent = plan.intent;
+    let lang = lang(binding.meta.adapter);
+    let cx = CaseCx {
+        binding,
+        op: plan.op,
+        params: &intent.params,
+        paths: &plan.paths,
+    };
 
-fn emit_snapshot(gen: &IntentGen, var: &str) -> String {
-    if gen.readable_paths.is_empty() {
-        return format!("    {var} = {{}}\n");
-    }
-    let mut out = format!("    {var} = {{\n");
-    for path in &gen.readable_paths {
-        let key = gen.ctx.state_key(path).unwrap();
-        let read = &gen.ctx.binding.state[&key].read;
-        let (param, _) = path.split_once('.').unwrap();
-        let mut fills = BTreeMap::new();
-        fills.insert("self".to_string(), py_ident(param));
-        out.push_str(&format!(
-            "        {path:?}: {},\n",
-            fill_template(read, &fills)
-        ));
-    }
-    out.push_str("    }\n");
-    out
-}
-
-fn emit_call(op: &crate::binding::OpBinding, gen: &IntentGen) -> String {
-    let fills: BTreeMap<String, String> = gen
-        .intent
-        .params
-        .iter()
-        .map(|p| (p.name.clone(), py_ident(&p.name)))
-        .collect();
-    fill_template(&op.call, &fills)
-}
-
-/// Assert lines for ensures + invariants(post) + frame (D2).
-/// Returns Err(reason, clause_id) if some clause is untranslatable.
-fn emit_asserts(
-    gen: &IntentGen,
-    machine_ids: &mut Vec<String>,
-    manual: &mut Vec<ManualItem>,
-) -> (String, Vec<String>) {
-    let mut out = String::new();
-    let mut checked_ids = Vec::new();
-
-    let mut i = 0usize;
-    for cl in &gen.intent.clauses {
-        let info = gen.infos[i];
-        i += 1;
+    // Ensures and invariants (post) as checks; untranslatable ones and
+    // quantified clauses (D7) become manual items once, here.
+    let mut checks = Vec::new();
+    for (cl, info) in intent.clauses.iter().zip(infos) {
         if cl.node.kind == ClauseKind::Require {
             continue;
         }
         if info.executability == Executability::Manual {
-            continue; // already a manual item
+            sink.manual(
+                std::slice::from_ref(&info.id),
+                "quantified clause — manual until `state` semantics land (D7)",
+            );
+            continue;
         }
-        match expr_to_py(&gen.ctx, &cl.node.expr) {
-            Ok(py) => {
-                out.push_str(&format!(
-                    "    assert {py}, \"clause {} violated: {}\"\n",
-                    info.id, info.text
-                ));
-                checked_ids.push(info.id.clone());
-                machine_ids.push(info.id.clone());
-            }
-            Err(reason) => {
-                manual.push(ManualItem {
-                    clause_id: info.id.clone(),
-                    reason,
-                });
-            }
+        match plan.texpr(model, &cl.node.expr) {
+            Ok(expr) => checks.push(Check {
+                clause_id: info.id.clone(),
+                expr,
+                message: info.text.clone(),
+            }),
+            Err(Untranslatable(reason)) => sink.manual(std::slice::from_ref(&info.id), &reason),
         }
     }
-
     // D2 frame: readable paths outside the frame must be unchanged.
-    if let Some(frame) = intent_frame(gen.intent) {
-        let frame_id = format!("{}/frame", gen.intent.name);
-        let mut any = false;
-        for path in &gen.readable_paths {
-            if !frame.contains(path) {
-                out.push_str(&format!(
-                    "    assert post[{path:?}] == pre[{path:?}], \"clause {frame_id} violated: `{path}` outside `modifies` frame must be unchanged\"\n"
-                ));
-                any = true;
-            }
-        }
-        if any {
-            checked_ids.push(frame_id.clone());
-            machine_ids.push(frame_id);
-        }
-    }
-
-    (out, checked_ids)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_witness_test(
-    code: &mut String,
-    tests: &mut Vec<TestEntry>,
-    manual: &mut Vec<ManualItem>,
-    machine_ids: &mut Vec<String>,
-    gen: &IntentGen,
-    op: &crate::binding::OpBinding,
-    sc: &ScenarioWitness,
-    struct_fields: &BTreeMap<String, Vec<Field>>,
-    enums: &BTreeMap<String, Vec<String>>,
-) -> Option<()> {
-    let name = format!("test_{}__{}", slug(&gen.intent.name), slug(&sc.label));
-
-    let ctor = match emit_constructors(gen, &sc.values, struct_fields, enums) {
-        Ok(c) => c,
-        Err(reason) => {
-            for id in &sc.clause_ids {
-                manual.push(ManualItem {
-                    clause_id: id.clone(),
-                    reason: reason.clone(),
-                });
-            }
-            return None;
-        }
-    };
-
-    match sc.kind {
-        WitnessKind::Happy | WitnessKind::Boundary => {
-            let (asserts, checked) = emit_asserts(gen, machine_ids, manual);
-            if asserts.is_empty() {
-                return None;
-            }
-            code.push_str(&format!("def {name}():\n"));
-            code.push_str(&format!("    # scenario: {} (Z3 witness)\n", sc.label));
-            code.push_str(&ctor);
-            code.push_str(&emit_snapshot(gen, "pre"));
-            code.push_str(&format!("    {}\n", emit_call(op, gen)));
-            code.push_str(&emit_snapshot(gen, "post"));
-            code.push_str(&asserts);
-            code.push_str("\n\n");
-            tests.push(TestEntry {
-                name,
-                scenario: sc.label.clone(),
-                clause_ids: checked,
-                expect_reject: false,
-            });
-        }
-        WitnessKind::ViolatesRequire => {
-            if !sc.expect_reject {
-                // Caller contract (no `else reject`): behavior unspecified,
-                // nothing to test (D3).
-                return None;
-            }
-            let clause_id = sc.clause_ids.first().cloned().unwrap_or_default();
-            let reject = op.reject_signal.as_deref().unwrap_or("");
-            code.push_str(&format!("def {name}():\n"));
-            code.push_str(&format!(
-                "    # scenario: {} — expect reject + state unchanged (D3)\n",
-                sc.label
-            ));
-            code.push_str(&ctor);
-            code.push_str(&emit_snapshot(gen, "pre"));
-            if reject == "raises" {
-                let err = op.error_type.as_deref().unwrap_or("Exception");
-                code.push_str(&format!("    with pytest.raises({err}):\n"));
-                code.push_str(&format!("        {}\n", emit_call(op, gen)));
-            } else if let Some(pattern) = reject.strip_prefix("returns_error:") {
-                code.push_str(&format!("    result = {}\n", emit_call(op, gen)));
-                let mut fills = BTreeMap::new();
-                fills.insert("result".to_string(), "result".to_string());
-                code.push_str(&format!(
-                    "    assert {}, \"clause {clause_id} violated: operation must signal rejection\"\n",
-                    fill_template(pattern, &fills)
-                ));
-            } else {
-                manual.push(ManualItem {
-                    clause_id,
-                    reason: format!(
-                        "clause has `else reject` but ops.{} declares no reject_signal",
-                        gen.intent.name
-                    ),
-                });
-                // Roll back the emitted def header lines.
-                let cut = code.rfind(&format!("def {name}():")).unwrap();
-                code.truncate(cut);
-                return None;
-            }
-            code.push_str(&emit_snapshot(gen, "post"));
-            code.push_str(&format!(
-                "    assert post == pre, \"clause {clause_id} violated: rejected operation must leave state unchanged\"\n"
-            ));
-            code.push_str("\n\n");
-            machine_ids.push(clause_id.clone());
-            tests.push(TestEntry {
-                name,
-                scenario: sc.label.clone(),
-                clause_ids: vec![clause_id],
-                expect_reject: true,
+    if let Some(frame) = intent_frame(intent) {
+        let frame_id = format!("{}/frame", intent.name);
+        for p in plan.paths.iter().filter(|p| !frame.contains(&p.path)) {
+            checks.push(Check {
+                clause_id: frame_id.clone(),
+                expr: TExpr::Bin(
+                    Box::new(TExpr::Post(p.path.clone())),
+                    BinOp::Eq,
+                    Box::new(TExpr::Pre(p.path.clone())),
+                ),
+                message: format!("`{}` outside `modifies` frame must be unchanged", p.path),
             });
         }
     }
-    Some(())
+
+    let emit =
+        |sink: &mut Sink, base: String, scenario: String, case: Case, ids_on_failure: &[String]| {
+            let name = lang.test_name(&base);
+            match lang.render_case(&cx, &name, &case) {
+                Ok(code) => {
+                    sink.code.push_str(&code);
+                    let (clause_ids, expect_reject) = match &case.expect {
+                        Expect::Apply(cs) => {
+                            let mut ids: Vec<String> = Vec::new();
+                            for c in cs {
+                                if !ids.contains(&c.clause_id) {
+                                    ids.push(c.clause_id.clone());
+                                }
+                            }
+                            (ids, false)
+                        }
+                        Expect::Reject { clause_id, .. } => (vec![clause_id.clone()], true),
+                    };
+                    sink.tests.push(TestEntry {
+                        name,
+                        scenario,
+                        clause_ids,
+                        expect_reject,
+                    });
+                }
+                Err(Untranslatable(reason)) => sink.manual(ids_on_failure, &reason),
+            }
+        };
+
+    // D5/D8 data source order: example blocks first (human-picked
+    // business values), then Z3 witnesses for boundary/negative.
+    let examples = req.prog.declarations.iter().filter_map(|d| match &d.node {
+        Declaration::Example(ex) if ex.intent == intent.name => Some(ex),
+        _ => None,
+    });
+    for (no, ex) in examples.enumerate() {
+        let example_id = format!("{}/example[{no}]", intent.name);
+        let ids = std::slice::from_ref(&example_id);
+        match example_case(model, plan, binding, ex, &example_id, &checks) {
+            Ok(case) => {
+                let base = format!(
+                    "{}__example_{no}_{}",
+                    slug(&intent.name),
+                    slug(ex.title.as_deref().unwrap_or("untitled"))
+                );
+                emit(sink, base, format!("example[{no}]"), case, ids);
+            }
+            Err(Untranslatable(reason)) => sink.manual(ids, &reason),
+        }
+    }
+
+    if let Some(w) = witness {
+        for sc in &w.scenarios {
+            let case = match witness_case(model, plan, binding, sc, &checks) {
+                Ok(Some(case)) => case,
+                Ok(None) => continue,
+                Err(Untranslatable(reason)) => {
+                    sink.manual(&sc.clause_ids, &reason);
+                    continue;
+                }
+            };
+            let base = format!("{}__{}", slug(&intent.name), slug(&sc.label));
+            emit(sink, base, sc.label.clone(), case, &sc.clause_ids);
+        }
+        for u in &w.unsolved {
+            // Witness solving failures worth surfacing as manual items.
+            if !u.starts_with("violates") || u.contains("unknown") {
+                sink.manual(&[format!("{}/witness", intent.name)], u);
+            }
+        }
+    }
+
+    // A translatable clause that no generated test carries would vanish
+    // from the report; it is a manual item instead.
+    let covered: BTreeSet<&str> = sink
+        .tests
+        .iter()
+        .flat_map(|t| t.clause_ids.iter().map(String::as_str))
+        .collect();
+    let lost: Vec<String> = checks
+        .iter()
+        .map(|c| c.clause_id.clone())
+        .filter(|id| !covered.contains(id.as_str()))
+        .collect();
+    sink.manual(&lost, "no generated test case could exercise this clause");
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_example_test(
-    code: &mut String,
-    tests: &mut Vec<TestEntry>,
-    manual: &mut Vec<ManualItem>,
-    machine_ids: &mut Vec<String>,
-    gen: &IntentGen,
-    op: &crate::binding::OpBinding,
+fn example_case<'a>(
+    model: &Model<'a>,
+    plan: &IntentPlan<'a>,
+    binding: &'a Binding,
     ex: &ExampleDecl,
-    example_no: usize,
-    struct_fields: &BTreeMap<String, Vec<Field>>,
-    enums: &BTreeMap<String, Vec<String>>,
-) {
-    let example_id = format!("{}/example[{example_no}]", gen.intent.name);
+    example_id: &str,
+    checks: &[Check],
+) -> Result<Case<'a>, Untranslatable> {
+    let given: BTreeMap<String, &Spanned<Expr>> = ex
+        .given
+        .iter()
+        .filter_map(|b| Some((flatten_path(&b.path.node)?, &b.value)))
+        .collect();
+    let inits = plan.inits(model, binding, &|path, ty| {
+        given.get(path).map(|v| model.example_lit(v, ty))
+    })?;
 
-    // given → value map
-    let mut values: BTreeMap<String, String> = BTreeMap::new();
-    for b in &ex.given {
-        if let Some(path) = flatten_path(&b.path.node) {
-            values.insert(path, intent_lang_core::analysis::expr_to_text(&b.value));
-        }
-    }
-
-    let ctor = match emit_constructors(gen, &values, struct_fields, enums) {
-        Ok(c) => c,
-        Err(reason) => {
-            manual.push(ManualItem {
-                clause_id: example_id,
-                reason,
-            });
-            return;
-        }
-    };
-
-    let name = format!(
-        "test_{}__example_{example_no}_{}",
-        slug(&gen.intent.name),
-        slug(ex.title.as_deref().unwrap_or("untitled"))
-    );
-
-    // expect → post-state equality asserts against author's literals (D5).
-    let mut expect_asserts = String::new();
+    // expect → post-state equality checks against author's literals (D5).
+    let mut all = Vec::new();
     for b in &ex.expect {
         let Expr::Prime(inner) = &b.path.node else {
             continue;
@@ -730,45 +779,81 @@ fn emit_example_test(
         let Some(path) = flatten_path(&inner.node) else {
             continue;
         };
-        if !gen.ctx.state_readable(&path) {
-            manual.push(ManualItem {
-                clause_id: example_id.clone(),
-                reason: format!("state `{path}` not observable in binding"),
-            });
-            return;
-        }
-        let v = py_value(&intent_lang_core::analysis::expr_to_text(&b.value));
-        // The value is a Python literal that may itself contain double
-        // quotes (enum/string variants render as `"Pending"`); the assert
-        // message is a double-quoted string, so soften quotes to avoid
-        // producing invalid Python.
-        let v_msg = v.replace('"', "'");
-        expect_asserts.push_str(&format!(
-            "    assert post[{path:?}] == {v}, \"clause {example_id} violated: expected {path}' == {v_msg}\"\n"
-        ));
+        let Some(sp) = plan.paths.iter().find(|p| p.path == path) else {
+            return Err(Untranslatable::new(format!(
+                "state `{path}` not observable in binding"
+            )));
+        };
+        let lit = model.example_lit(&b.value, &sp.ty)?;
+        all.push(Check {
+            clause_id: example_id.to_string(),
+            message: format!(
+                "expected {path}' == {}",
+                intent_lang_core::analysis::expr_to_text(&b.value)
+            ),
+            expr: TExpr::Bin(
+                Box::new(TExpr::Post(path)),
+                BinOp::Eq,
+                Box::new(TExpr::Lit(lit)),
+            ),
+        });
     }
+    all.extend_from_slice(checks);
+    Ok(Case {
+        comment: format!(
+            "example: {} (D5 — author-picked business values)",
+            ex.title.as_deref().unwrap_or("untitled")
+        ),
+        inits,
+        expect: Expect::Apply(all),
+    })
+}
 
-    let (clause_asserts, mut checked) = emit_asserts(gen, machine_ids, manual);
-
-    code.push_str(&format!("def {name}():\n"));
-    code.push_str(&format!(
-        "    # example: {} (D5 — author-picked business values)\n",
-        ex.title.as_deref().unwrap_or("untitled")
-    ));
-    code.push_str(&ctor);
-    code.push_str(&emit_snapshot(gen, "pre"));
-    code.push_str(&format!("    {}\n", emit_call(op, gen)));
-    code.push_str(&emit_snapshot(gen, "post"));
-    code.push_str(&expect_asserts);
-    code.push_str(&clause_asserts);
-    code.push_str("\n\n");
-
-    checked.push(example_id.clone());
-    machine_ids.push(example_id);
-    tests.push(TestEntry {
-        name,
-        scenario: format!("example[{example_no}]"),
-        clause_ids: checked,
-        expect_reject: false,
-    });
+/// `Ok(None)`: the scenario has nothing to test (no checks, or a violated
+/// caller contract without `else reject`, whose behavior is unspecified).
+fn witness_case<'a>(
+    model: &Model<'a>,
+    plan: &IntentPlan<'a>,
+    binding: &'a Binding,
+    sc: &ScenarioWitness,
+    checks: &[Check],
+) -> Result<Option<Case<'a>>, Untranslatable> {
+    let expect = match sc.kind {
+        WitnessKind::Happy | WitnessKind::Boundary if checks.is_empty() => return Ok(None),
+        WitnessKind::Happy | WitnessKind::Boundary => Expect::Apply(checks.to_vec()),
+        WitnessKind::ViolatesRequire if !sc.expect_reject => return Ok(None),
+        WitnessKind::ViolatesRequire => {
+            let Some(clause_id) = sc.clause_ids.first() else {
+                return Err(Untranslatable::new(format!(
+                    "witness `{}` names no clause",
+                    sc.label
+                )));
+            };
+            let Some(signal) = &plan.op.reject else {
+                return Err(Untranslatable::new(format!(
+                    "clause has `else reject` but ops.{} declares no reject_signal",
+                    plan.intent.name
+                )));
+            };
+            Expect::Reject {
+                clause_id: clause_id.clone(),
+                signal,
+            }
+        }
+    };
+    let inits = plan.inits(model, binding, &|path, ty| {
+        sc.values.get(path).map(|raw| model.model_lit(raw, ty))
+    })?;
+    let comment = match &expect {
+        Expect::Apply(_) => format!("scenario: {} (Z3 witness)", sc.label),
+        Expect::Reject { .. } => format!(
+            "scenario: {} — expect reject + state unchanged (D3)",
+            sc.label
+        ),
+    };
+    Ok(Some(Case {
+        comment,
+        inits,
+        expect,
+    }))
 }

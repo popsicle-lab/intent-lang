@@ -6,6 +6,7 @@
 intent_file = "transfer.intent"
 adapter = "python-pytest"
 target = "bank_demo"
+name = "python"
 
 [types.Account]
 construct = "bank_demo.Account(owner={owner}, balance={balance}, active={active})"

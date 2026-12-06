@@ -6,6 +6,7 @@
 //! everything with side effects: binding files, codegen, process
 //! execution, report artifacts. Zero LLM at execution time (D4/D6).
 
+pub mod adapter;
 pub mod binding;
 pub mod check;
 pub mod codegen;

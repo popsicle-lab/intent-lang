@@ -611,6 +611,8 @@
 
 **用途**：生成的测试与子句的对照表；`accept run` 读它归并结果。测试的断言消息里带 `clause <ID>`，失败可以归属到子句。
 
+`adapter` 是 `python-pytest`、`go-test` 或 `rust-cargo`；`test_file` 是生成的测试文件（Python 写在 `--out` 目录，Go 写进绑定 `meta.target` 指向的包目录，Rust 写进 crate 的 `tests/`）；`tests[].name` 是测试运行器报告的名字；`binding_name` 取绑定的 `meta.name`，没写时是绑定文件名。
+
 ```json
 {
   "kind": "intent.acceptance_manifest",
@@ -622,7 +624,9 @@
   },
   "intent_file": "examples/acceptance/transfer.intent",
   "binding_file": "examples/acceptance/transfer.intent.bind.toml",
+  "binding_name": "python",
   "adapter": "python-pytest",
+  "test_file": "intent-accept/test_acceptance.py",
   "tests": [
     {
       "name": "test_TransferSafe__example_0_____",

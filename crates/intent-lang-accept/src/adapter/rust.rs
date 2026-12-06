@@ -1,0 +1,379 @@
+//! `rust-cargo`: one `#[test]` (or `#[tokio::test]` with an async fixture)
+//! per case in `<crate>/tests/<binding>_acceptance.rs`, run with
+//! `cargo test --test <binding>_acceptance`.
+//!
+//! A case body returns `Result<(), String>` instead of panicking, so the
+//! fixture teardown runs after a failed assertion; the test then panics
+//! with the clause message. Every intent `Int` is an `i64`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::Command;
+
+use intent_lang_syntax::ast::BinOp;
+
+use super::{
+    binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, snapshot_var,
+    target_dir, violation, CaseCx, Lang, RunError, RunRequest,
+};
+use crate::binding::{fill_template, Binding, RejectSignal};
+use crate::codegen::{
+    Case, Expect, GenError, GenRequest, InitValue, Lit, TExpr, Untranslatable, ValueTy,
+};
+use crate::report::TestResult;
+
+pub(crate) struct Rust;
+
+fn ident(name: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
+        "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move",
+        "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true",
+        "type", "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final",
+        "macro", "override", "priv", "try", "typeof", "unsized", "virtual", "yield", "world",
+        "result", "outcome",
+    ];
+    if KEYWORDS.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
+}
+
+fn lit(binding: &Binding, l: &Lit) -> Result<String, Untranslatable> {
+    match l {
+        Lit::Int(v) => Ok(v.to_string()),
+        Lit::Bool(b) => Ok(b.to_string()),
+        Lit::Str(s) => Ok(quote(s)),
+        Lit::Enum { ty, variant } => enum_from_binding(binding, ty.as_deref(), variant),
+        Lit::Absent(ty) => Err(Untranslatable::new(format!(
+            "a `{ty}` value has no literal form in rust-cargo; give it in an example"
+        ))),
+    }
+}
+
+fn expr(binding: &Binding, e: &TExpr) -> Result<String, Untranslatable> {
+    let rec = |x: &TExpr| expr(binding, x);
+    Ok(match e {
+        TExpr::Lit(l) => lit(binding, l)?,
+        TExpr::Param(p) => ident(p),
+        TExpr::Pre(path) => snapshot_var("pre", path),
+        TExpr::Post(path) => snapshot_var("post", path),
+        TExpr::Bin(l, op, r) => {
+            let (l, r) = (rec(l)?, rec(r)?);
+            let op = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                // SMT `div` and `mod` are euclidean.
+                BinOp::Div => return Ok(format!("i64::div_euclid({l}, {r})")),
+                BinOp::Mod => return Ok(format!("i64::rem_euclid({l}, {r})")),
+                BinOp::Eq => "==",
+                BinOp::Neq => "!=",
+                BinOp::Lt => "<",
+                BinOp::Le => "<=",
+                BinOp::Gt => ">",
+                BinOp::Ge => ">=",
+                BinOp::And => "&&",
+                BinOp::Or => "||",
+                BinOp::Implies => return Ok(format!("(!{l} || {r})")),
+            };
+            format!("({l} {op} {r})")
+        }
+        TExpr::Not(o) => format!("(!{})", rec(o)?),
+        TExpr::Neg(o) => format!("(-{})", rec(o)?),
+        TExpr::Ite(c, t, el) => {
+            format!("(if {} {{ {} }} else {{ {} }})", rec(c)?, rec(t)?, rec(el)?)
+        }
+    })
+}
+
+fn snapshot(cx: &CaseCx, prefix: &str) -> Vec<String> {
+    cx.paths
+        .iter()
+        .map(|p| {
+            let var = snapshot_var(prefix, &p.path);
+            let read = read_expr(cx, p, ident(p.param));
+            match p.ty {
+                ValueTy::Int => format!("let {var} = ({read}) as i64;"),
+                _ => format!("let {var} = {read};"),
+            }
+        })
+        .collect()
+}
+
+fn fail(message: String) -> String {
+    format!("return Err(String::from({message}));")
+}
+
+impl Lang for Rust {
+    fn test_name(&self, base: &str) -> String {
+        format!("accept_{base}")
+    }
+
+    fn test_path(&self, req: &GenRequest) -> PathBuf {
+        target_dir(req)
+            .join("tests")
+            .join(format!("{}_acceptance.rs", binding_stem(req.binding_file)))
+    }
+
+    fn render_case(&self, cx: &CaseCx, name: &str, case: &Case) -> Result<String, Untranslatable> {
+        let b = cx.binding;
+        let mut body = Vec::new();
+        for init in &case.inits {
+            let value = init_expr(b, &init.value, &|l| lit(b, l))?;
+            let var = ident(init.param);
+            body.push(match &init.value {
+                InitValue::Scalar(Lit::Int(_)) => format!("let {var}: i64 = {value};"),
+                _ => format!("let mut {var} = {value};"),
+            });
+        }
+        body.extend(snapshot(cx, "pre"));
+        let call = call_expr(cx, &ident);
+        match &case.expect {
+            Expect::Apply(checks) => {
+                if matches!(cx.op.reject, Some(RejectSignal::Err { .. })) {
+                    body.push(format!("if ({call}).is_err() {{"));
+                    body.push(format!(
+                        "    {}",
+                        fail(quote("operation returned Err for a valid input"))
+                    ));
+                    body.push("}".to_string());
+                } else {
+                    body.push(format!("{call};"));
+                }
+                body.extend(snapshot(cx, "post"));
+                for c in checks {
+                    body.push(format!("if !{} {{", expr(b, &c.expr)?));
+                    body.push(format!("    {}", fail(violation(&c.clause_id, &c.message))));
+                    body.push("}".to_string());
+                }
+            }
+            Expect::Reject { clause_id, signal } => {
+                let RejectSignal::Err { pattern } = signal else {
+                    return Err(Untranslatable::new(format!(
+                        "reject_signal of the `{}` adapter",
+                        signal.adapter()
+                    )));
+                };
+                body.push(format!("let result = {call};"));
+                body.push(format!("if !matches!(result, Err({pattern})) {{"));
+                body.push(format!(
+                    "    {}",
+                    fail(violation(
+                        clause_id,
+                        &format!("operation must return Err({pattern})")
+                    ))
+                ));
+                body.push("}".to_string());
+                body.extend(snapshot(cx, "post"));
+                for p in cx.paths {
+                    body.push(format!(
+                        "if {} != {} {{",
+                        snapshot_var("post", &p.path),
+                        snapshot_var("pre", &p.path)
+                    ));
+                    body.push(format!(
+                        "    {}",
+                        fail(violation(
+                            clause_id,
+                            "rejected operation must leave state unchanged"
+                        ))
+                    ));
+                    body.push("}".to_string());
+                }
+            }
+        }
+        body.push("Ok(())".to_string());
+
+        let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
+        let mut lines = vec![format!("// {}", case.comment)];
+        if let Some(f) = &b.fixture {
+            lines.push(format!("let mut world = {};", f.setup));
+        }
+        if is_async {
+            lines.push("let outcome: Result<(), String> = async {".to_string());
+            lines.extend(body.into_iter().map(|l| format!("    {l}")));
+            lines.push("}".to_string());
+            lines.push(".await;".to_string());
+        } else {
+            lines.push("let outcome = (|| -> Result<(), String> {".to_string());
+            lines.extend(body.into_iter().map(|l| format!("    {l}")));
+            lines.push("})();".to_string());
+        }
+        if let Some(teardown) = b.fixture.as_ref().and_then(|f| f.teardown.as_ref()) {
+            let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
+            lines.push(format!("{td};"));
+        }
+        lines.push("if let Err(message) = outcome {".to_string());
+        lines.push("    panic!(\"{message}\");".to_string());
+        lines.push("}".to_string());
+
+        let header = if is_async {
+            format!("#[tokio::test]\nasync fn {name}() {{\n")
+        } else {
+            format!("#[test]\nfn {name}() {{\n")
+        };
+        Ok(format!("{header}{}}}\n\n", indent(&lines, 1, "    ")))
+    }
+
+    fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError> {
+        Ok(format!(
+            "// Generated by `intent accept gen` - DO NOT EDIT.\n\
+             // Source:  {}\n\
+             // Binding: {}\n\
+             // Assertions are mechanical translations of requirement clauses;\n\
+             // each failure message carries the stable clause ID it checks.\n\
+             #![allow(unused, non_snake_case, clippy::all)]\n\n\
+             {cases}",
+            req.intent_file.display(),
+            req.binding_file.display()
+        ))
+    }
+
+    fn run(&self, run: &RunRequest) -> Result<Vec<TestResult>, RunError> {
+        let tests_dir = super::dir_of(run.test_file);
+        let crate_dir = super::dir_of(tests_dir);
+        let target = run
+            .test_file
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let output = Command::new("cargo")
+            .arg("test")
+            .arg("--color")
+            .arg("never")
+            .arg("--manifest-path")
+            .arg(crate_dir.join("Cargo.toml"))
+            .arg("--test")
+            .arg(&target)
+            .arg("--")
+            .arg("--color")
+            .arg("never")
+            .output()
+            .map_err(|source| RunError::Spawn {
+                program: "cargo",
+                source,
+            })?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !stdout.lines().any(|l| l.starts_with("running ")) {
+            return Err(RunError::Infra {
+                program: "cargo test",
+                code: output.status.code(),
+                output: format!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr)),
+            });
+        }
+        Ok(parse_libtest(&stdout))
+    }
+}
+
+/// Results from libtest's human output: `test <name> ... ok|FAILED`, with
+/// the panic message of each failure from its `---- <name> stdout ----`
+/// section.
+pub(crate) fn parse_libtest(stdout: &str) -> Vec<TestResult> {
+    let mut messages: BTreeMap<&str, String> = BTreeMap::new();
+    let mut lines = stdout.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(name) = line
+            .strip_prefix("---- ")
+            .and_then(|l| l.strip_suffix(" stdout ----"))
+        else {
+            continue;
+        };
+        let mut section = Vec::new();
+        while let Some(next) = lines.peek() {
+            if next.starts_with("---- ") || *next == "failures:" {
+                break;
+            }
+            section.push(*next);
+            lines.next();
+        }
+        let after_panic: Vec<&str> = section
+            .iter()
+            .skip_while(|l| !l.contains("panicked at"))
+            .skip(1)
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty() && !l.starts_with("note: "))
+            .collect();
+        let message = after_panic
+            .iter()
+            .find(|l| l.starts_with("clause "))
+            .or_else(|| after_panic.first())
+            .map_or_else(|| "test failed".to_string(), |l| l.to_string());
+        messages.insert(name, message);
+    }
+    stdout
+        .lines()
+        .filter_map(|l| {
+            let rest = l.strip_prefix("test ")?;
+            let (name, status) = rest.rsplit_once(" ... ")?;
+            let failure = match status {
+                "ok" => None,
+                "FAILED" => Some(
+                    messages
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| "test failed".to_string()),
+                ),
+                "ignored" => Some("test ignored".to_string()),
+                _ => return None,
+            };
+            Some(TestResult {
+                name: name.to_string(),
+                failure,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libtest_failures_carry_the_clause_message() {
+        let stdout = "
+running 3 tests
+test accept_A__happy ... FAILED
+test accept_A__other ... ok
+test accept_A__boom ... FAILED
+
+failures:
+
+---- accept_A__happy stdout ----
+
+thread 'accept_A__happy' panicked at tests/t_acceptance.rs:40:9:
+clause A/debit violated: (x' == x - 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- accept_A__boom stdout ----
+
+thread 'accept_A__boom' panicked at src/lib.rs:3:5:
+not yet implemented
+
+failures:
+    accept_A__happy
+    accept_A__boom
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out
+";
+        let results: Vec<(String, Option<String>)> = parse_libtest(stdout)
+            .into_iter()
+            .map(|r| (r.name, r.failure))
+            .collect();
+        assert_eq!(
+            results,
+            vec![
+                (
+                    "accept_A__happy".to_string(),
+                    Some("clause A/debit violated: (x' == x - 1)".to_string())
+                ),
+                ("accept_A__other".to_string(), None),
+                (
+                    "accept_A__boom".to_string(),
+                    Some("not yet implemented".to_string())
+                ),
+            ]
+        );
+    }
+}

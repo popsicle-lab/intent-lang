@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Acceptance adapters `go-test` and `rust-cargo`** next to `python-pytest`. What is tested (cases,
+  inputs, which clause each assertion checks, manual items) is decided once; an adapter only writes
+  and runs it, so reports of two adapters over one intent file compare clause by clause. `go-test`
+  writes `<binding>_acceptance_test.go` into the package `meta.target` names and runs `go test -json`;
+  `rust-cargo` writes `tests/<binding>_acceptance.rs` into the crate `meta.target` names and runs
+  `cargo test --test`. Intent `Int` is `int64` / `i64` in both.
+- **Reject signals per adapter**: `reject_signal = "err:<pattern>"` (Rust: the call returns
+  `Err(<pattern>)`) and `"errors_is:<target>"` (Go: `errors.Is(err, <target>)`), besides `raises` and
+  `returns_error:` for Python.
+- **`[fixture]` in bindings**: `setup` runs at the start of every generated test and is `{world}` in
+  every template; `teardown` runs at the end, also after a failed assertion; `async = true` makes
+  the test body asynchronous (Python `asyncio.run`, Rust `#[tokio::test]`).
+- **`[enums.<Enum>] variant = "<template with {variant}>"`**: how an enum value is written; required
+  by `go-test` and `rust-cargo`, optional for Python (default: the variant name as a string).
+- **`meta.name`**: the binding's name in reports (default: the binding file name).
+- `intent accept check`: `B0007` for a form the adapter cannot generate (another adapter's
+  `reject_signal`, an async fixture under `go-test`); `{world}` is a known placeholder only with a
+  fixture; `enums.X` naming no enum is `B0002`.
+- Regression fixtures: `examples/acceptance/go` and `examples/acceptance/rust` implement the same
+  transfer as `bank_demo.py`, each with the defect `BANK_DEMO_BUGGY=1`; all three adapters must reach
+  the same verdict on every clause with and without it.
+
+### Changed
+
+- `intent.acceptance_manifest` gains `binding_name` and `test_file`.
+- A clause that can be translated but ends up in no generated test (every case of it failed to
+  render) is a manual item instead of disappearing from the report.
+- Binding template placeholders next to target-language braces (`Account { owner: {owner} }`) are
+  now recognised by `intent accept check`.
+
 ## [0.3.3] - 2026-12-04
 
 ### Added

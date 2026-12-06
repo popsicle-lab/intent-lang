@@ -1,0 +1,19 @@
+[meta]
+intent_file = "../../../../examples/acceptance/transfer.intent"
+adapter = "rust-cargo"
+target = "../../../../examples/acceptance/rust"
+
+[fixture]
+setup = "bank_demo::World::open().await"
+teardown = "{world}.close().await"
+async = true
+
+[types.Account]
+construct = "{world}.account({owner}, {balance}, {active}).await"
+
+[state."Account.balance"]
+read = "{self}.balance"
+
+[ops.TransferSafe]
+call = "{world}.transfer(&mut {sender}, &mut {receiver}, {amount}).await"
+reject_signal = "err:bank_demo::TransferError::InsufficientFunds"

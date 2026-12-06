@@ -280,6 +280,7 @@ dependencies = [
  "intent-lang-syntax",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 
@@ -294,6 +295,7 @@ dependencies = [
  "intent-lang-syntax",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

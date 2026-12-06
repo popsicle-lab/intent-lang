@@ -779,40 +779,47 @@ fn accept_generate(
         process::exit(2);
     }
 
-    let dir_of = |p: &PathBuf| {
-        p.canonicalize()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| ".".to_string())
-    };
-    let mut module_dirs = vec![dir_of(binding_path), dir_of(file)];
-    module_dirs.dedup();
-    let gen = intent_lang_accept::codegen::generate(
-        &prog,
-        &binding,
-        &file.to_string_lossy(),
-        &binding_path.to_string_lossy(),
-        &module_dirs,
-    );
+    let gen =
+        match intent_lang_accept::codegen::generate(&intent_lang_accept::codegen::GenRequest {
+            prog: &prog,
+            binding: &binding,
+            intent_file: file,
+            binding_file: binding_path,
+            out_dir: out,
+        }) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("  {} {e}", "❌".red());
+                process::exit(2);
+            }
+        };
 
-    if let Err(e) = std::fs::create_dir_all(out) {
-        eprintln!("  {} cannot create {}: {e}", "❌".red(), out.display());
-        process::exit(2);
+    for dir in [Some(out.as_path()), gen.test_path.parent()]
+        .into_iter()
+        .flatten()
+    {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            eprintln!("  {} cannot create {}: {e}", "❌".red(), dir.display());
+            process::exit(2);
+        }
     }
-    let test_path = out.join("test_acceptance.py");
-    std::fs::write(&test_path, &gen.pytest_code).expect("write test file");
-    let manifest_path = out.join("acceptance_manifest.json");
-    std::fs::write(
-        &manifest_path,
-        artifact(
+    let write = |path: &std::path::Path, text: &str| {
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("  {} cannot write {}: {e}", "❌".red(), path.display());
+            process::exit(2);
+        }
+    };
+    write(&gen.test_path, &gen.test_code);
+    write(
+        &out.join("acceptance_manifest.json"),
+        &artifact(
             "intent.acceptance_manifest",
             serde_json::json!({}),
             &gen.manifest,
         ),
-    )
-    .expect("write manifest");
+    );
 
-    (gen.manifest, test_path)
+    (gen.manifest, gen.test_path)
 }
 
 fn cmd_accept_check(file: &PathBuf, binding: Option<PathBuf>, strict: bool, fmt: OutputFormat) {
@@ -909,19 +916,18 @@ fn cmd_accept_run(
     gate: GateModeArg,
     fmt: OutputFormat,
 ) {
-    use intent_lang_accept::report::{build_report, parse_junit, run_pytest, GateMode};
+    use intent_lang_accept::report::{build_report, GateMode};
 
     let binding_path = binding.unwrap_or_else(|| default_binding_path(file));
-    let (manifest, test_path) = accept_generate(file, &binding_path, out);
+    let (manifest, _) = accept_generate(file, &binding_path, out);
 
-    let junit_xml = match run_pytest(&test_path, out) {
-        Ok(x) => x,
+    let results = match intent_lang_accept::adapter::run_tests(&manifest, out) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("  {} {e}", "❌".red());
             process::exit(2);
         }
     };
-    let results = parse_junit(&junit_xml);
 
     let mode = match gate {
         GateModeArg::Strict => GateMode::Strict,

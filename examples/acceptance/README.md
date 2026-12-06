@@ -1,15 +1,17 @@
-# 验收管线示例（M-A1）
+# 验收管线示例
 
 演示从 `.intent` 需求到"实现是否满足需求"判定的完整链路
-（`docs/rfc-executable-acceptance.md`）。
+（`docs/rfc-executable-acceptance.md`）。同一份 `transfer.intent` 有三份实现、
+三份绑定，对应三个适配器；它们也是适配器的回归夹具。
 
 ## 文件
 
 | 文件 | 角色 |
 |------|------|
 | `transfer.intent` | 需求：子句标签、`modifies` frame、`else reject`、`example` 块、goal |
-| `transfer.intent.bind.toml` | binding：抽象需求 ↔ `bank_demo.py` 的语义映射（手写，M-A2 起可由 LLM 起草） |
-| `bank_demo.py` | 被测系统：约 50 行内存银行 demo |
+| `transfer.intent.bind.toml` + `bank_demo.py` | `python-pytest` 绑定与被测实现 |
+| `go/transfer.intent.bind.toml` + `go/bank.go` | `go-test` 绑定与被测实现（拒绝：`errors.Is(err, ErrRejected)`） |
+| `rust/transfer.intent.bind.toml` + `rust/src/lib.rs` | `rust-cargo` 绑定与被测实现（拒绝：`Err(TransferError::…)`） |
 
 ## 运行
 
@@ -17,31 +19,40 @@
 # 需求自洽性（目标 A）：Z3 一致性 + reject 分支 + example 代入检查
 intent check examples/acceptance/transfer.intent
 
-# 验收（目标 B）：生成 pytest → 执行 → 按子句 ID 归并 → 门禁
-intent accept run examples/acceptance/transfer.intent
+# 验收（目标 B）：生成测试 → 执行 → 按子句 ID 归并 → 门禁
+intent accept run examples/acceptance/transfer.intent                                         # Python
+intent accept run examples/acceptance/transfer.intent --binding examples/acceptance/go/transfer.intent.bind.toml
+intent accept run examples/acceptance/transfer.intent --binding examples/acceptance/rust/transfer.intent.bind.toml
 ```
 
-预期：9 个子句级验收项全部 passed，gate[strict] = pass，退出码 0。
+预期：三个适配器都是 9 个子句级验收项全部 passed，gate[strict] = pass，退出码 0。
 
-## 自举验收标准（埋 bug 演示）
+## 注入缺陷
 
 ```bash
-BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent
+BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent [--binding …]
 ```
 
-demo 会多扣 1 元。报告必须把失败**归属到 `TransferSafe/debit` 这条
-具体的 ensure 子句**（断言消息内嵌子句 ID），且退出码非零；
-未被求值的下游子句如实报 `blocked` 而不是伪装成绿色。
+三份实现都会多扣 1 元。三个适配器的报告在子句层面一致：失败归属到
+`TransferSafe/debit` 与两个 example 的期望余额，同一测试里排在后面、
+没被求值的子句（`credit`、`no_overdraft`、`frame`）如实报 `blocked`，
+退出码非零。`crates/intent-lang-cli/tests/adapters.rs` 对三个适配器各跑一遍
+有缺陷与无缺陷的情形，比较逐子句的结论。
 
 ## 产物
 
-默认写到 `intent-accept/`（`--out` 可改）：
+`--out`（默认 `intent-accept/`）下：
 
-- `test_acceptance.py` — 确定性生成的 pytest（勿手改）；
 - `acceptance_manifest.json` — 测试 ↔ 子句稳定 ID 映射；
 - `acceptance_report.json` — `intent.acceptance_report` 工件
   （schema 见 `docs/protocol/artifacts.md`）。
 
+生成的测试（确定性产物，勿手改）：
+
+- Python：`<out>/test_acceptance.py`；
+- Go：`go/transfer_intent_acceptance_test.go`（与被测代码同包）；
+- Rust：`rust/tests/transfer_intent_acceptance.rs`。
+
 ## 依赖
 
-- `python3` + `pytest`（`pip install pytest`）。
+- Python：`python3` + `pytest`；Go：`go`；Rust：`cargo`。

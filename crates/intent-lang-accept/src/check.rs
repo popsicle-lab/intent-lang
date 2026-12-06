@@ -12,7 +12,7 @@ use intent_lang_core::analysis::{intent_lifecycle, Lifecycle};
 use intent_lang_syntax::ast::{Declaration, Program};
 use serde::Serialize;
 
-use crate::binding::Binding;
+use crate::binding::{Adapter, Binding, RejectSignal};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -43,20 +43,20 @@ pub struct BindingCheck {
     pub ok: bool,
 }
 
-/// `{name}` placeholders of a template.
+/// `{name}` placeholders of a template. Braces of the target language
+/// (`Account { owner: {owner} }`) are not placeholders: only `{` directly
+/// followed by an identifier and `}` is.
 pub fn placeholders(template: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut rest = template;
-    while let Some(i) = rest.find('{') {
-        rest = &rest[i + 1..];
-        let Some(j) = rest.find('}') else { break };
-        let name = &rest[..j];
-        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            out.insert(name.to_string());
-        }
-        rest = &rest[j + 1..];
-    }
-    out
+    template
+        .split('{')
+        .skip(1)
+        .filter_map(|after| {
+            let (name, _) = after.split_once('}')?;
+            let is_ident =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            is_ident.then(|| name.to_string())
+        })
+        .collect()
 }
 
 /// Check `binding` against `prog` (the flattened program, so imported
@@ -68,10 +68,16 @@ pub fn placeholders(template: &str) -> BTreeSet<String> {
 /// - `B0004` `state."T.f"`: no type `T` or no field `f`;
 /// - `B0005` a `@tobe` / unannotated intent with neither `ops` nor `manual`
 ///   (warning; error under `strict`);
-/// - `B0006` `manual.X`: no intent `X`, or `X` also has an `ops` entry.
+/// - `B0006` `manual.X`: no intent `X`, or `X` also has an `ops` entry;
+/// - `B0007` a form the adapter cannot generate: a `reject_signal` of
+///   another adapter, or an `async` fixture under `go-test`.
+///
+/// `{world}` is available in every template except `fixture.setup` when
+/// the binding declares a `[fixture]`.
 pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> BindingCheck {
     let mut intents: BTreeMap<&str, (Vec<&str>, Lifecycle)> = BTreeMap::new();
     let mut types: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut enums: BTreeSet<&str> = BTreeSet::new();
     for d in &prog.declarations {
         match &d.node {
             Declaration::Intent(i) => {
@@ -86,9 +92,14 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
             Declaration::Type(t) => {
                 types.insert(&t.name, t.fields.iter().map(|f| f.name.as_str()).collect());
             }
+            Declaration::Enum(e) => {
+                enums.insert(&e.name);
+            }
             _ => {}
         }
     }
+    let world = binding.fixture.is_some();
+    let adapter = binding.meta.adapter;
 
     let mut findings = Vec::new();
     let mut dead = 0;
@@ -112,7 +123,7 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
             }
             Some((params, _)) => {
                 for p in placeholders(&op.call) {
-                    if !params.contains(&p.as_str()) {
+                    if !(params.contains(&p.as_str()) || world && p == "world") {
                         findings.push(error(
                             "B0003",
                             entry.clone(),
@@ -121,6 +132,29 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
                                 params.join(", ")
                             ),
                         ));
+                    }
+                }
+                if let Some(signal) = &op.reject {
+                    if signal.adapter() != adapter {
+                        findings.push(error(
+                            "B0007",
+                            entry.clone(),
+                            format!(
+                                "this reject_signal form belongs to the `{}` adapter, the binding uses `{adapter}`",
+                                signal.adapter()
+                            ),
+                        ));
+                    }
+                    if let RejectSignal::ReturnsError { pattern } = signal {
+                        for p in placeholders(pattern) {
+                            if !(p == "result" || world && p == "world") {
+                                findings.push(error(
+                                    "B0003",
+                                    entry.clone(),
+                                    format!("`{{{p}}}` in `reject_signal` — only `{{result}}` is available"),
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -139,7 +173,7 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
             }
             Some(fields) => {
                 for p in placeholders(&t.construct) {
-                    if !fields.contains(p.as_str()) {
+                    if !(fields.contains(p.as_str()) || world && p == "world") {
                         findings.push(error(
                             "B0003",
                             entry.clone(),
@@ -172,7 +206,7 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
             }
             Some(_) => {
                 for p in placeholders(&s.read) {
-                    if p != "self" {
+                    if !(p == "self" || world && p == "world") {
                         findings.push(error(
                             "B0003",
                             entry.clone(),
@@ -181,6 +215,52 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
                     }
                 }
             }
+        }
+    }
+    for (name, e) in &binding.enums {
+        let entry = format!("enums.{name}");
+        if !enums.contains(name.as_str()) {
+            dead += 1;
+            findings.push(error(
+                "B0002",
+                entry,
+                format!("no enum `{name}` in the requirements"),
+            ));
+            continue;
+        }
+        for p in placeholders(&e.variant) {
+            if p != "variant" {
+                findings.push(error(
+                    "B0003",
+                    entry.clone(),
+                    format!("`{{{p}}}` in `variant` — only `{{variant}}` is available"),
+                ));
+            }
+        }
+    }
+    if let Some(fixture) = &binding.fixture {
+        for p in placeholders(&fixture.setup) {
+            findings.push(error(
+                "B0003",
+                "fixture.setup".to_string(),
+                format!("`{{{p}}}` in `setup` — setup creates the world and has no placeholders"),
+            ));
+        }
+        for p in fixture.teardown.iter().flat_map(|t| placeholders(t)) {
+            if p != "world" {
+                findings.push(error(
+                    "B0003",
+                    "fixture.teardown".to_string(),
+                    format!("`{{{p}}}` in `teardown` — only `{{world}}` is available"),
+                ));
+            }
+        }
+        if fixture.is_async && adapter == Adapter::GoTest {
+            findings.push(error(
+                "B0007",
+                "fixture.async".to_string(),
+                "`go-test` has no asynchronous tests; block inside the fixture instead".to_string(),
+            ));
         }
     }
     for name in binding.manual.keys() {
@@ -237,5 +317,24 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         },
         ok: errors == 0,
         findings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::placeholders;
+
+    #[test]
+    fn placeholders_skip_target_language_braces() {
+        let found = placeholders("Account { owner: {owner}.to_string(), balance: {balance} }");
+        assert_eq!(
+            found.into_iter().collect::<Vec<_>>(),
+            vec!["balance".to_string(), "owner".to_string()]
+        );
+        let go = placeholders("&Account{Owner: {owner}, Active: {active}}");
+        assert_eq!(
+            go.into_iter().collect::<Vec<_>>(),
+            vec!["active".to_string(), "owner".to_string()]
+        );
     }
 }

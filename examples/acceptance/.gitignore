@@ -1,0 +1,5 @@
+# Written by `intent accept gen` / `run` when run in place.
+/intent-accept/
+/go/*_acceptance_test.go
+/rust/tests/
+/rust/target/

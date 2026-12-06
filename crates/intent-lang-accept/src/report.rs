@@ -3,11 +3,10 @@
 //! The subject of the report is the requirement, never the test function.
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::process::Command;
 
 use serde::Serialize;
 
+use crate::binding::Adapter;
 use crate::codegen::Manifest;
 
 // ── JUnit parsing (minimal, pytest's junit-xml output) ───────
@@ -81,7 +80,7 @@ pub struct AcceptanceReport {
     pub kind: String,
     pub file: String,
     pub binding: String,
-    pub adapter: String,
+    pub adapter: Adapter,
     pub clauses: Vec<ClauseResult>,
     pub goals: Vec<GoalResult>,
     pub summary: Summary,
@@ -141,43 +140,6 @@ pub struct Gate {
 pub enum GateMode {
     Strict,
     Lenient,
-}
-
-/// Run pytest on the generated file, producing JUnit XML in `out_dir`.
-/// Returns Err only on infrastructure failure (pytest missing etc.);
-/// test failures are normal data.
-pub fn run_pytest(test_file: &Path, out_dir: &Path) -> Result<String, String> {
-    // pytest runs inside `out_dir`, so relative paths would resolve twice.
-    let abs = |p: &Path| {
-        p.canonicalize()
-            .map_err(|e| format!("cannot resolve {}: {e}", p.display()))
-    };
-    let (test_file, out_dir) = (abs(test_file)?, abs(out_dir)?);
-    let (test_file, out_dir) = (test_file.as_path(), out_dir.as_path());
-    let junit_path = out_dir.join("junit.xml");
-    let status = Command::new("python3")
-        .arg("-m")
-        .arg("pytest")
-        .arg(test_file)
-        .arg("-q")
-        .arg("--no-header")
-        .arg(format!("--junit-xml={}", junit_path.display()))
-        .arg("-p")
-        .arg("no:cacheprovider")
-        .current_dir(out_dir)
-        .output()
-        .map_err(|e| format!("cannot execute python3: {e}"))?;
-
-    // pytest exit codes: 0 ok, 1 failures, others = infra errors.
-    let code = status.status.code().unwrap_or(-1);
-    if code != 0 && code != 1 {
-        return Err(format!(
-            "pytest infrastructure error (exit {code}):\n{}\n{}",
-            String::from_utf8_lossy(&status.stdout),
-            String::from_utf8_lossy(&status.stderr)
-        ));
-    }
-    std::fs::read_to_string(&junit_path).map_err(|e| format!("cannot read junit.xml: {e}"))
 }
 
 /// Merge test results back onto clause IDs (D9).
@@ -354,7 +316,7 @@ pub fn build_report(
         kind: "intent.acceptance_report".to_string(),
         file: manifest.intent_file.clone(),
         binding: manifest.binding_file.clone(),
-        adapter: manifest.adapter.clone(),
+        adapter: manifest.adapter,
         clauses,
         goals,
         summary: Summary {

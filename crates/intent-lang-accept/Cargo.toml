@@ -22,3 +22,7 @@ toml = "0.8"
 [lib]
 name = "intent_lang_accept"
 path = "src/lib.rs"
+
+[dev-dependencies]
+# Scratch copies of the fixtures, so runner tests never write into the tree.
+tempfile = "3.27"

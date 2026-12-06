@@ -1,0 +1,18 @@
+[meta]
+intent_file = "../../../../examples/acceptance/transfer.intent"
+adapter = "go-test"
+target = "../../../../examples/acceptance/go"
+
+[fixture]
+setup = "newWorld(t)"
+teardown = "{world}.Close()"
+
+[types.Account]
+construct = "{world}.Account({owner}, {balance}, {active})"
+
+[state."Account.balance"]
+read = "{self}.Balance"
+
+[ops.TransferSafe]
+call = "{world}.Transfer({sender}, {receiver}, {amount})"
+reject_signal = "errors_is:ErrRejected"

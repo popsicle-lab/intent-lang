@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use intent_lang_accept::binding::load_binding;
-use intent_lang_accept::codegen::generate;
+use intent_lang_accept::binding::{load_binding, Adapter, RejectSignal};
+use intent_lang_accept::codegen::{generate, GenOutput, GenRequest};
 use intent_lang_accept::report::{build_report, parse_junit, GateMode, TestResult};
 use intent_lang_syntax::parse;
 
@@ -20,39 +20,47 @@ fn load_demo() -> (
     (prog, binding)
 }
 
+fn gen_demo(out: &Path) -> GenOutput {
+    let (prog, binding) = load_demo();
+    generate(&GenRequest {
+        prog: &prog,
+        binding: &binding,
+        intent_file: &demo_dir().join("transfer.intent"),
+        binding_file: &demo_dir().join("transfer.intent.bind.toml"),
+        out_dir: out,
+    })
+    .unwrap()
+}
+
 #[test]
 fn binding_parses_and_validates() {
     let (_, binding) = load_demo();
-    assert_eq!(binding.meta.adapter, "python-pytest");
+    assert_eq!(binding.meta.adapter, Adapter::PythonPytest);
     assert!(binding.types.contains_key("Account"));
     assert!(binding.state.contains_key("Account.balance"));
     let op = &binding.ops["TransferSafe"];
-    assert_eq!(op.reject_signal.as_deref(), Some("raises"));
+    assert_eq!(
+        op.reject,
+        Some(RejectSignal::Raises {
+            error_type: "bank_demo.TransferError".to_string()
+        })
+    );
 }
 
 #[test]
 fn codegen_embeds_clause_ids_and_covers_scenarios() {
-    let (prog, binding) = load_demo();
-    let gen = generate(
-        &prog,
-        &binding,
-        "transfer.intent",
-        "b.toml",
-        &[".".to_string()],
-    );
+    let gen = gen_demo(Path::new("intent-accept"));
 
     // Clause IDs must be embedded in assert messages (D9).
+    assert!(gen.test_code.contains("clause TransferSafe/debit violated"));
     assert!(gen
-        .pytest_code
-        .contains("clause TransferSafe/debit violated"));
-    assert!(gen
-        .pytest_code
+        .test_code
         .contains("clause TransferSafe/credit violated"));
     // Frame assertion (D2).
-    assert!(gen.pytest_code.contains("TransferSafe/frame"));
+    assert!(gen.test_code.contains("TransferSafe/frame"));
     // Reject tests for all three `else reject` requires (D3).
     assert!(gen
-        .pytest_code
+        .test_code
         .contains("pytest.raises(bank_demo.TransferError)"));
     // One reject test per way a rule can fail: `active` is `sender.active && receiver.active`,
     // so it gets two (sender inactive, receiver inactive).
@@ -84,14 +92,7 @@ fn codegen_embeds_clause_ids_and_covers_scenarios() {
 
 #[test]
 fn report_attributes_failure_to_blamed_clause_only() {
-    let (prog, binding) = load_demo();
-    let gen = generate(
-        &prog,
-        &binding,
-        "transfer.intent",
-        "b.toml",
-        &[".".to_string()],
-    );
+    let gen = gen_demo(Path::new("intent-accept"));
 
     // Simulate: happy test failed at the debit assert.
     let results: Vec<TestResult> = gen
@@ -163,20 +164,11 @@ fn seeded_bug_is_attributed_to_debit_clause() {
         eprintln!("skipping: python3/pytest not available");
         return;
     }
-    let (prog, binding) = load_demo();
-    let source_dir = demo_dir().canonicalize().unwrap();
-    let gen = generate(
-        &prog,
-        &binding,
-        "transfer.intent",
-        "b.toml",
-        &[source_dir.to_string_lossy().into_owned()],
-    );
-
-    let out = std::env::temp_dir().join("intent-accept-selftest");
-    std::fs::create_dir_all(&out).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let out = scratch.path();
+    let gen = gen_demo(out);
     let test_file = out.join("test_acceptance.py");
-    std::fs::write(&test_file, &gen.pytest_code).unwrap();
+    std::fs::write(&test_file, &gen.test_code).unwrap();
 
     let junit = out.join("junit.xml");
     let status = Command::new("python3")
@@ -184,7 +176,7 @@ fn seeded_bug_is_attributed_to_debit_clause() {
         .arg(&test_file)
         .arg(format!("--junit-xml={}", junit.display()))
         .env("BANK_DEMO_BUGGY", "1")
-        .current_dir(&out)
+        .current_dir(out)
         .output()
         .unwrap();
     assert_eq!(
@@ -275,20 +267,25 @@ fn binding_check_finds_dead_entries_and_unbound_intents() {
 #[test]
 fn binding_directory_takes_precedence_on_sys_path() {
     let (prog, binding) = load_demo();
-    let gen = generate(
-        &prog,
-        &binding,
-        "transfer.intent",
-        "b.toml",
-        &["/w/bind".to_string(), "/w/req".to_string()],
-    );
-    let at = |d: &str| {
-        gen.pytest_code
-            .find(&format!("sys.path.insert(0, {d:?})"))
-            .expect(d)
+    let bind_dir = tempfile::tempdir().unwrap();
+    let binding_file = bind_dir.path().join("transfer.intent.bind.toml");
+    std::fs::copy(demo_dir().join("transfer.intent.bind.toml"), &binding_file).unwrap();
+    let gen = generate(&GenRequest {
+        prog: &prog,
+        binding: &binding,
+        intent_file: &demo_dir().join("transfer.intent"),
+        binding_file: &binding_file,
+        out_dir: Path::new("intent-accept"),
+    })
+    .unwrap();
+    let at = |d: &Path| {
+        let d = d.canonicalize().unwrap();
+        gen.test_code
+            .find(&format!("sys.path.insert(0, {:?})", d.to_string_lossy()))
+            .unwrap_or_else(|| panic!("{} not on sys.path:\n{}", d.display(), gen.test_code))
     };
     // Inserted last at index 0 = highest precedence.
-    assert!(at("/w/req") < at("/w/bind"), "{}", &gen.pytest_code[..400]);
+    assert!(at(demo_dir()) < at(bind_dir.path()));
 }
 
 /// `accept run --out <relative>` ran pytest inside the output directory with
@@ -305,9 +302,59 @@ fn run_pytest_accepts_relative_paths() {
     }
     let rel = std::path::PathBuf::from(format!("target/rel-out-{}", std::process::id()));
     std::fs::create_dir_all(&rel).unwrap();
-    std::fs::write(rel.join("test_ok.py"), "def test_ok():\n    assert True\n").unwrap();
-    let xml =
-        intent_lang_accept::report::run_pytest(&rel.join("test_ok.py"), &rel).expect("pytest runs");
-    assert!(xml.contains("testcase"), "{xml}");
+    let gen = gen_demo(&rel);
+    std::fs::write(&gen.test_path, &gen.test_code).unwrap();
+    let results = intent_lang_accept::adapter::run_tests(&gen.manifest, &rel).expect("pytest runs");
+    // Best-effort cleanup; a leftover directory under target/ is harmless.
     let _ = std::fs::remove_dir_all(&rel);
+    assert_eq!(results.len(), gen.manifest.tests.len());
+    assert!(results.iter().all(|r| r.failure.is_none()), "{results:?}");
+}
+
+/// Forms an adapter cannot generate, and `{world}` without a fixture, are
+/// binding errors found before any code is generated.
+#[test]
+fn binding_check_rejects_forms_the_adapter_cannot_generate() {
+    use intent_lang_accept::check::check_binding;
+    let (prog, _) = load_demo();
+    let base = r#"
+        [types.Account]
+        construct = "Account({owner}, {balance}, {active})"
+    "#;
+    let cases = [
+        (
+            "go adapter with a Python reject signal",
+            "[meta]\nintent_file = \"x\"\nadapter = \"go-test\"\ntarget = \".\"\n[ops.TransferSafe]\ncall = \"Transfer({sender}, {receiver}, {amount})\"\nreject_signal = \"raises\"\nerror_type = \"E\"",
+            vec![("B0007", "ops.TransferSafe")],
+        ),
+        (
+            "async fixture under go-test",
+            "[meta]\nintent_file = \"x\"\nadapter = \"go-test\"\ntarget = \".\"\n[fixture]\nsetup = \"newWorld(t)\"\nasync = true\n[ops.TransferSafe]\ncall = \"T()\"",
+            vec![("B0007", "fixture.async")],
+        ),
+        (
+            "{world} without a fixture",
+            "[meta]\nintent_file = \"x\"\nadapter = \"rust-cargo\"\ntarget = \".\"\n[ops.TransferSafe]\ncall = \"{world}.transfer()\"",
+            vec![("B0003", "ops.TransferSafe")],
+        ),
+        (
+            "teardown naming a parameter, unknown enum",
+            "[meta]\nintent_file = \"x\"\nadapter = \"rust-cargo\"\ntarget = \".\"\n[fixture]\nsetup = \"w()\"\nteardown = \"{sender}.close()\"\n[enums.Ghost]\nvariant = \"Ghost::{variant}\"\n[ops.TransferSafe]\ncall = \"{world}.transfer()\"",
+            vec![("B0002", "enums.Ghost"), ("B0003", "fixture.teardown")],
+        ),
+    ];
+    for (what, meta, expected) in cases {
+        let binding: intent_lang_accept::binding::Binding =
+            toml::from_str(&format!("{meta}\n{base}")).unwrap();
+        let found: Vec<(&str, String)> = check_binding(&prog, &binding, true)
+            .findings
+            .into_iter()
+            .map(|f| (f.code, f.entry))
+            .collect();
+        let expected: Vec<(&str, String)> = expected
+            .into_iter()
+            .map(|(c, e)| (c, e.to_string()))
+            .collect();
+        assert_eq!(found, expected, "{what}");
+    }
 }
