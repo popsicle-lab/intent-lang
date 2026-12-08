@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking: SMT constants are named by their quoted path (`|o.pay|`, `|o.pay'|`) instead of
+`o_pay` / `o_pay_prime`, as `--show-smt` shows. In `intent.check_report`, example results are named
+`<Intent> "<title>"` without the `example ` prefix, and `structure.self_contradictory_intents` is
+renamed `intents_with_conflicting_next_states` (it only ever held `S0007` findings; `V0020` is a
+result `status`).
+
+### Added
+
+- `S0010`: an intent parameter of a type a `safety` speaks about, under a name the safety does not
+  bind, is state the rule never constrains. Reported per parameter, warning by default and error
+  under `--strict`.
+- `files[].results[].counterexample` in `intent.check_report`: the model of a failed intent or
+  theorem as `{path, pre, post}` per state path.
+
+### Fixed
+
+- An `invariant` or `safety` rule that compares a path before and after (`u.points' > u.points`) is
+  no longer assumed of the pre-state with its primes removed. That made the intent
+  `self-contradictory` and failed its examples; it is now only proved.
+- Two state paths no longer share an SMT constant when they flatten alike (`x.a_b` and `x_a.b`, the
+  field `s.stock_prime` and `s.stock'`), which reported correct intents self-contradictory and
+  correct examples failed.
+- Examples are checked against the `safety` rules governing their intent, and invariants against
+  the post-state.
+- Counterexamples show the post-state (`o.pay = 0 → -1`) and field names with underscores as
+  written (`o.original_price`, not `o.original.price`).
+- A theorem the verifier skips turns the summary to ⚠️ and fails `--strict`.
+- Text output no longer prints `example example`.
+
 ## [0.4.0] - 2026-12-07
 
 Breaking: bindings name an adapter from three, `intent.acceptance_report` replaces `binding` /

@@ -110,6 +110,13 @@ path        ::= IDENT ("." IDENT)*
 （`a.balance' >= a.balance`），则原样使用——再补 prime 会把它压成恒真式。
 裸标识符（标量入参 `amount`、枚举变体 `Active`）不是状态，永不补 prime。
 
+**不变量的前置假设形态**：去掉全部 prime 后作为前状态的假设——
+`invariant a.balance' >= 0` 假设 `a.balance >= 0`。若同一条路径既带 prime
+又不带（`u.points' > u.points`、`u.points' >= u.points + 1`），表达式是前后两个
+状态之间的关系，没有前状态形态，只作证明目标、不作假设：去掉 prime 得到的
+`u.points > u.points` 不可满足，会把正确的 intent 判成 `self-contradictory`。
+`safety` 规则与 `else reject` 分支按同一规则处理。
+
 **空洞检查（V0020）**：额外做一次 SAT 检查 —— 若 intent 自身子句不可满足
 （如 `require amount > 0` 与 `require amount < 0` 并存），任何"验证通过"
 都是空洞真，报 `self-contradictory` 错误而非 verified。
@@ -182,7 +189,11 @@ safety 的参数不是全称量词，而是**按名字匹配**的自由符号：
 这带来一个已知漏网场景：若某 intent 用别的参数名操作同类型状态
 （`intent Foo(h: Home)`），它逃出 `HomeSafety(home: Home)` 的管辖。**建议同一
 类型的状态参数在全文件内统一命名。** 这是名字绑定的固有限制，将来若为 safety
-引入真正的全称量化即可消除。
+引入真正的全称量化即可消除。在那之前，`intent check` 对每个漏网参数报
+`S0010`（warning，`--strict` 下为 error）：intent 的某个参数与 safety 的某个参数
+同类型，名字却和 safety 里这个类型的参数都不同——不论 safety 整条没有挂上，
+还是挂上了但漏了同类型的第二个参数（`intent Transfer(a: Account, b: Account)`
+里的 `b`）。名字对得上、只因缺少 safety 的其他参数而没挂上的不报：改名也挂不上。
 
 ---
 
@@ -367,6 +378,7 @@ enum SnQueryPhase { Idle, Querying, Answered }
 | `S0006` | 某些状态到不了任何终态（陷阱环） | warning |
 | `S0007` | 一个 intent 无条件断言多个互斥次态（结构级 V0020） | **error** |
 | `S0008` | 一条声明的生命周期有多于一个入口（多条 creation 边） | warning |
+| `S0010` | intent 的参数与 safety 参数同类型，名字却和 safety 里这个类型的参数都不同（见 §4） | warning |
 
 `intent check --strict` 把上表的 warning 全部升为 error。只有 S0004 与 S0007
 默认即 error，因为只有它们是无歧义的缺陷：没有 creation 边可能是"创建发生在本文件
@@ -407,7 +419,9 @@ binding      ::= path "'"? ":" literal
 三重角色：
 
 1. **防形式化偏差**（唯一的机器检查手段）：`intent check` 用 Z3 把具体值
-   代入每条子句，矛盾即报 `V0021` 并指出违反的具体子句 ——
+   代入每条子句，包括挂在这个 intent 上的 `safety` 规则（不变量按证明时的形态
+   代入后状态，有前状态形态的再代入前状态，见 §3），矛盾即报 `V0021` 并指出
+   违反的具体子句 ——
    "公式自洽但不是作者想要的"从此可被抓住；
 2. **验收种子数据**：`intent accept gen` 把 example 生成第一批 pytest
    用例（业务值比 Z3 求解的退化值质量高）；
@@ -429,10 +443,11 @@ primed（`W0012`）；`expect` 可以只写部分后状态，未写的字段遵�
 | 结论 | 含义 |
 |------|------|
 | `verified` | 目标在假设下成立 |
-| `failed` | 不成立，附反例（一组使目标为假的取值） |
+| `failed` | 不成立，附反例（一组使目标为假的取值，每条状态路径写出操作前后的值：`o.pay = 0 → -1`） |
 | `unknown` | Z3 超时或落在不可判定片段——**不是**通过 |
 | `self-contradictory` | 子句本身不可满足，实现为空洞真（`V0020`） |
 | `error` | 工具未能得出可信结论，拒绝作答 |
+| `skipped` | 编码器还不能表达（目前是带结构体量词的 `theorem`），没有被证明。默认不影响退出码，但总结行显示 ⚠️；`--strict` 下算不通过 |
 
 最后一项目前只有一个来源：发射的 SMT-LIB2 没有被 Z3 完整接受
 （`Z3 rejected part of the generated SMT-LIB2 (N assertion(s) written, M accepted)`）。

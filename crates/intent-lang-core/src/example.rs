@@ -10,7 +10,10 @@ use serde::Serialize;
 
 use crate::analysis::{clause_index, expr_to_text, ClauseInfo};
 use crate::smt::{solve_constraints, SatOutcome};
-use crate::vcgen::{frame_equalities_for, SmtDecl, VcKind, VerificationCondition};
+use crate::vcgen::{
+    frame_equalities_for, invariant_assumption, invariant_goal, safety_applies_to, SmtDecl, VcKind,
+    VerificationCondition,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ExampleResult {
@@ -19,7 +22,7 @@ pub struct ExampleResult {
     pub status: ExampleStatus,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ExampleStatus {
     /// The example satisfies every clause of its intent.
@@ -151,25 +154,37 @@ fn check_one(
         o => return result(undecided(o).unwrap()),
     }
 
-    // Per-clause check: pinpoint which clause the example contradicts.
-    let intent_clauses: Vec<&ClauseInfo> =
-        index.iter().filter(|c| c.owner == intent.name).collect();
+    // Per-clause check: pinpoint which clause the example contradicts. The
+    // safety rules governing the intent are invariants of it, and an
+    // invariant is checked the way it is proved: of the post-state, and of
+    // the pre-state when it has a pre-state form.
+    let intent_clauses = intent
+        .clauses
+        .iter()
+        .zip(index.iter().filter(|c| c.owner == intent.name))
+        .map(|(cl, info)| (info, &cl.node.expr, cl.node.kind == ClauseKind::Invariant));
+    let safety_clauses = prog
+        .declarations
+        .iter()
+        .filter_map(|d| match &d.node {
+            Declaration::Safety(s) if safety_applies_to(&s.params, intent) => Some(s),
+            _ => None,
+        })
+        .flat_map(|s| {
+            s.invariants
+                .iter()
+                .zip(index.iter().filter(move |c| c.owner == s.name))
+                .map(|(expr, info)| (info, expr, true))
+        });
     let mut clause_exprs: Vec<(String, String, Spanned<Expr>)> = Vec::new();
-    {
-        // Recover expressions in the same order clause_index produced IDs.
-        let mut i = 0usize;
-        for cl in &intent.clauses {
-            let info = intent_clauses[i];
-            clause_exprs.push((info.id.clone(), info.text.clone(), cl.node.expr.clone()));
-            // Invariants must hold in the pre-state too.
-            if cl.node.kind == ClauseKind::Invariant {
-                clause_exprs.push((
-                    format!("{} (pre-state)", info.id),
-                    info.text.clone(),
-                    crate::vcgen::unprime_expr(&cl.node.expr),
-                ));
+    for (info, expr, invariant) in intent_clauses.chain(safety_clauses) {
+        if invariant {
+            clause_exprs.push((info.id.clone(), info.text.clone(), invariant_goal(expr)));
+            if let Some(pre) = invariant_assumption(expr) {
+                clause_exprs.push((format!("{} (pre-state)", info.id), info.text.clone(), pre));
             }
-            i += 1;
+        } else {
+            clause_exprs.push((info.id.clone(), info.text.clone(), expr.clone()));
         }
     }
 

@@ -1,5 +1,5 @@
 use intent_lang_core::example::{check_examples, ExampleStatus};
-use intent_lang_core::smt::{verify_vc, VerifyResult};
+use intent_lang_core::smt::{verify_vc, Counterexample, StateValue, VerifyResult};
 use intent_lang_core::typeck::check_program;
 use intent_lang_core::vcgen::{generate_vcs, VcKind};
 use intent_lang_core::DiagLevel;
@@ -562,4 +562,243 @@ example Bump "frame 外字段被改" {
         }
         other => panic!("expected a frame violation, got {other:?}"),
     }
+}
+
+/// An invariant that compares a path before and after has no pre-state form:
+/// stripping its primes turns `u.points' > u.points` into `u.points >
+/// u.points`, and assuming that made a correct intent self-contradictory. The
+/// same holds for a `safety` rule and for the example check.
+#[test]
+fn invariants_comparing_both_states_are_proved_not_assumed() {
+    let cases = [
+        (
+            "intent invariant, +5",
+            "",
+            "invariant grow: u.points' > u.points",
+            5,
+            true,
+        ),
+        (
+            "intent invariant, +0",
+            "",
+            "invariant grow: u.points' > u.points",
+            0,
+            false,
+        ),
+        (
+            "safety, +5",
+            "safety MustGrow(u: User) { invariant u.points' > u.points }",
+            "",
+            5,
+            true,
+        ),
+        (
+            "safety, +0",
+            "safety MustGrow(u: User) { invariant u.points' > u.points }",
+            "",
+            0,
+            false,
+        ),
+        (
+            "intent invariant, +1 over +1",
+            "",
+            "invariant grow: u.points' >= u.points + 1",
+            1,
+            true,
+        ),
+        // Only the post-state is mentioned: a single-state claim, assumed of
+        // the pre-state with its primes removed, which is what makes it hold.
+        (
+            "post-state-only invariant",
+            "",
+            "invariant floor: u.points' >= 0",
+            0,
+            true,
+        ),
+    ];
+    for (case, safety, invariant, bonus, holds) in cases {
+        let source = format!(
+            r#"
+type User {{ points: Int }}
+{safety}
+intent CheckIn(u: User) {{
+  modifies u.points
+  ensure add: u.points' == u.points + {bonus}
+  {invariant}
+}}
+example CheckIn "check in" {{
+  given:  {{ u.points: 10 }}
+  expect: {{ u.points': {} }}
+}}
+"#,
+            10 + bonus
+        );
+        let results = verify_file(&source);
+        let r = results.iter().find(|(n, _, _)| n == "CheckIn").unwrap();
+        if holds {
+            assert!(
+                matches!(r.2, VerifyResult::Verified),
+                "{case}: got {:?}",
+                r.2
+            );
+        } else {
+            assert!(
+                matches!(r.2, VerifyResult::Failed { .. }),
+                "{case}: got {:?}",
+                r.2
+            );
+        }
+
+        let prog = parse(&source).expect("parse");
+        let examples = check_examples(&prog);
+        assert_eq!(examples.len(), 1, "{case}");
+        assert_eq!(
+            matches!(examples[0].status, ExampleStatus::Consistent),
+            holds,
+            "{case}: {:?}",
+            examples[0].status
+        );
+    }
+}
+
+/// `x.a_b` and `x_a.b` are different state, and so are the field
+/// `s.stock_prime` and the post-state `s.stock'`. Flattening them with
+/// underscores gave each pair one SMT constant.
+#[test]
+fn state_paths_that_flatten_alike_stay_distinct() {
+    let source = r#"
+type P { a_b: Int }
+type Q { b: Int }
+type Shop { stock: Int  stock_prime: Int }
+
+intent Foo(x: P, x_a: Q) {
+  modifies x.a_b
+  ensure set: x.a_b' == x_a.b + 1
+}
+
+intent Sell(s: Shop) {
+  modifies s.stock
+  ensure sold: s.stock' == s.stock - 1
+}
+
+example Foo "x.a_b becomes x_a.b + 1" {
+  given:  { x.a_b: 0, x_a.b: 3 }
+  expect: { x.a_b': 4 }
+}
+
+example Sell "sell one" {
+  given:  { s.stock: 10, s.stock_prime: 99 }
+  expect: { s.stock': 9 }
+}
+"#;
+    let results = verify_file(source);
+    for name in ["Foo", "Sell"] {
+        let r = results.iter().find(|(n, _, _)| n == name).unwrap();
+        assert!(
+            matches!(r.2, VerifyResult::Verified),
+            "{name}: got {:?}",
+            r.2
+        );
+    }
+
+    let prog = parse(source).expect("parse");
+    let examples = check_examples(&prog);
+    assert_eq!(examples.len(), 2);
+    for r in &examples {
+        assert!(
+            matches!(r.status, ExampleStatus::Consistent),
+            "{:?}: {:?}",
+            r.title,
+            r.status
+        );
+    }
+}
+
+/// A counterexample names each state path as written and shows both sides of
+/// the operation: the post-state is where the violation is.
+#[test]
+fn counterexample_shows_both_states_by_path() {
+    let source = r#"
+type Order { original_price: Int  pay: Int }
+
+safety PayRule(o: Order) {
+  invariant o.pay >= 0
+}
+
+intent Discount(o: Order) {
+  modifies o.pay
+  require o.original_price == 14
+  require o.pay == 0
+  ensure price: o.pay' == o.original_price - 15
+}
+"#;
+    let results = verify_file(source);
+    let r = results.iter().find(|(n, _, _)| n == "Discount").unwrap();
+    let VerifyResult::Failed { counterexample } = &r.2 else {
+        panic!("Discount must fail, got {:?}", r.2);
+    };
+    assert_eq!(
+        counterexample,
+        &Counterexample {
+            values: vec![
+                StateValue {
+                    path: "o.original_price".into(),
+                    pre: Some("14".into()),
+                    post: Some("14".into()),
+                },
+                StateValue {
+                    path: "o.pay".into(),
+                    pre: Some("0".into()),
+                    post: Some("-1".into()),
+                },
+            ],
+        }
+    );
+    assert_eq!(
+        counterexample.to_string(),
+        "o.original_price = 14, o.pay = 0 → -1"
+    );
+}
+
+/// The example check substitutes the values into the safety rules that govern
+/// the intent too, and an unprimed rule is checked against the post-state.
+#[test]
+fn examples_are_checked_against_safety_rules() {
+    let source = r#"
+type Order { amount: Int  pay: Int }
+
+safety PayRule(o: Order) {
+  invariant o.pay >= 0
+}
+
+intent Discount(o: Order) {
+  modifies o.pay
+  ensure price: o.pay' == o.amount - 15
+}
+
+example Discount "a 10 order minus 15" {
+  given:  { o.amount: 10, o.pay: 0 }
+  expect: { o.pay': -5 }
+}
+
+example Discount "a 50 order minus 15" {
+  given:  { o.amount: 50, o.pay: 0 }
+  expect: { o.pay': 35 }
+}
+"#;
+    let prog = parse(source).expect("parse");
+    let statuses: Vec<ExampleStatus> = check_examples(&prog)
+        .into_iter()
+        .map(|r| r.status)
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![
+            ExampleStatus::Violates {
+                clause_id: "PayRule/invariant[0]".into(),
+                clause: "(o.pay >= 0)".into(),
+            },
+            ExampleStatus::Consistent,
+        ]
+    );
 }

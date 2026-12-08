@@ -62,9 +62,11 @@ enum Commands {
         #[arg(long)]
         include_asis: bool,
         /// Treat ambiguous structural findings (unclaimed goals, missing
-        /// creation edge / terminal state, missing examples) as errors.
-        /// Off by default because the tool cannot tell those apart from
-        /// legitimate modeling choices; skills turn it on.
+        /// creation edge / terminal state, missing examples, safety
+        /// parameters bound under another name) as errors, and fail on
+        /// theorems the verifier skips. Off by default because the tool
+        /// cannot tell those apart from legitimate modeling choices; skills
+        /// turn it on.
         #[arg(long)]
         strict: bool,
     },

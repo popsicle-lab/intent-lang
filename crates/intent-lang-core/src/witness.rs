@@ -8,14 +8,17 @@
 //! - boundary witness per closed comparison (`>=`/`<=`): the equality
 //!   point, solved not guessed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use intent_lang_syntax::ast::*;
 use serde::Serialize;
 
 use crate::analysis::{clause_index, Executability};
 use crate::smt::{solve_constraints, SatOutcome};
-use crate::vcgen::{frame_equalities_for, unprime_expr, SmtDecl, VcKind, VerificationCondition};
+use crate::vcgen::{
+    frame_equalities_for, invariant_assumption, invariant_goal, SmtDecl, VcKind,
+    VerificationCondition,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -51,16 +54,16 @@ pub struct IntentWitnesses {
     pub unsolved: Vec<String>,
 }
 
-/// Map flattened SMT constant names back to dotted paths, using the
-/// program's type declarations (never naive underscore replacement).
-fn reverse_name_map(prog: &Program, intent: &IntentDecl) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
+/// The state paths a witness reports: each parameter, or each field of a
+/// struct parameter.
+fn witness_paths(prog: &Program, intent: &IntentDecl) -> BTreeSet<String> {
+    let mut paths = BTreeSet::new();
     for p in &intent.params {
         let ty_name = match &p.ty {
             TypeExpr::Named(n) => n.clone(),
             TypeExpr::Qualified(m, n) => format!("{m}.{n}"),
             TypeExpr::Generic(..) => {
-                map.insert(p.name.clone(), p.name.clone());
+                paths.insert(p.name.clone());
                 continue;
             }
         };
@@ -70,34 +73,33 @@ fn reverse_name_map(prog: &Program, intent: &IntentDecl) -> BTreeMap<String, Str
         });
         match struct_fields {
             Some(fields) => {
-                for f in fields {
-                    map.insert(
-                        format!("{}_{}", p.name, f.name),
-                        format!("{}.{}", p.name, f.name),
-                    );
-                }
+                paths.extend(fields.iter().map(|f| format!("{}.{}", p.name, f.name)));
             }
             None => {
-                map.insert(p.name.clone(), p.name.clone());
+                paths.insert(p.name.clone());
             }
         }
     }
-    map
+    paths
 }
 
+/// Split a model into pre-state values (`a.balance`) and post-state values
+/// (`a.balance'`), keeping only the paths in `paths`.
 fn split_model(
     model: Vec<(String, String)>,
-    names: &BTreeMap<String, String>,
+    paths: &BTreeSet<String>,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let mut pre = BTreeMap::new();
     let mut post = BTreeMap::new();
-    for (flat, value) in model {
-        if let Some(base) = flat.strip_suffix("_prime") {
-            if let Some(path) = names.get(base) {
-                post.insert(format!("{path}'"), value);
+    for (name, value) in model {
+        match name.strip_suffix('\'') {
+            Some(path) if paths.contains(path) => {
+                post.insert(name, value);
             }
-        } else if let Some(path) = names.get(&flat) {
-            pre.insert(path.clone(), value);
+            None if paths.contains(&name) => {
+                pre.insert(name, value);
+            }
+            _ => {}
         }
     }
     (pre, post)
@@ -229,7 +231,7 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
             safety_rules: Vec::new(),
             unsupported: None,
         };
-        let names = reverse_name_map(prog, intent);
+        let paths = witness_paths(prog, intent);
 
         // Partition this intent's clauses.
         let infos: Vec<_> = index.iter().filter(|c| c.owner == intent.name).collect();
@@ -292,13 +294,13 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
             cs.extend(requires.iter().map(|(_, e)| e.clone()));
             cs.extend(ensures.iter().cloned());
             for inv in &invariants {
-                cs.push(unprime_expr(inv));
-                cs.push(inv.clone());
+                cs.extend(invariant_assumption(inv));
+                cs.push(invariant_goal(inv));
             }
             cs.extend(frame.iter().cloned());
             match solve_constraints(&shell, prog, &cs) {
                 SatOutcome::Sat { model } => {
-                    let (values, expected) = split_model(model, &names);
+                    let (values, expected) = split_model(model, &paths);
                     scenarios.push(ScenarioWitness {
                         label: "happy".to_string(),
                         kind: WitnessKind::Happy,
@@ -327,9 +329,7 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
                 }
             }
             // The pre-state must still be a valid world.
-            for inv in &invariants {
-                base.push(unprime_expr(inv));
-            }
+            base.extend(invariants.iter().filter_map(invariant_assumption));
             let mut cases = vec![negate(req)];
             cases.extend(violation_cases(req));
             cases.truncate(MAX_VIOLATION_CASES + 1);
@@ -339,7 +339,7 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
                 cs.push(case.clone());
                 match solve_constraints(&shell, prog, &cs) {
                     SatOutcome::Sat { model } => {
-                        let (values, _) = split_model(model, &names);
+                        let (values, _) = split_model(model, &paths);
                         if seen.contains(&values) {
                             continue;
                         }
@@ -393,13 +393,13 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
             }
             cs.extend(ensures.iter().cloned());
             for inv in &invariants {
-                cs.push(unprime_expr(inv));
-                cs.push(inv.clone());
+                cs.extend(invariant_assumption(inv));
+                cs.push(invariant_goal(inv));
             }
             cs.extend(frame.iter().cloned());
             match solve_constraints(&shell, prog, &cs) {
                 SatOutcome::Sat { model } => {
-                    let (values, expected) = split_model(model, &names);
+                    let (values, expected) = split_model(model, &paths);
                     scenarios.push(ScenarioWitness {
                         label: format!("boundary {}", info.id),
                         kind: WitnessKind::Boundary,

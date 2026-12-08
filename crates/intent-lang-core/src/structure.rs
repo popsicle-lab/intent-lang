@@ -30,7 +30,7 @@
 
 use std::collections::BTreeSet;
 
-use intent_lang_syntax::ast::{Declaration, Program, Span};
+use intent_lang_syntax::ast::{Declaration, Program, SafetyDecl, Span};
 use intent_lang_syntax::structure::{
     analyze_state_machine, build_state_machine_for, intents_without_example, lifecycle_enums,
     unclaimed_realizables, RealizableKind, StateMachine,
@@ -58,7 +58,7 @@ pub struct LifecycleSummary {
     pub lifecycles_with_multiple_entries: Vec<String>,
     pub lifecycles_without_terminal: Vec<String>,
     pub states_trapped: Vec<String>,
-    pub self_contradictory_intents: Vec<String>,
+    pub intents_with_conflicting_next_states: Vec<String>,
 }
 
 /// Which structural checks run on a file.
@@ -180,6 +180,61 @@ pub fn check_structure_with(
         });
     }
 
+    // ── Safety parameter binding (S0010) ──
+    //
+    // A safety rule's parameters are free symbols bound by name (SPEC §4), so
+    // an intent parameter of a type the rule speaks about, under a name no
+    // parameter of that type has, is state the rule never constrains. The
+    // intent still verifies green, so nothing else would report it. A
+    // parameter the rule does name is not reported even when the intent lacks
+    // the rule's other parameters: renaming cannot attach that rule.
+    let safeties: Vec<&SafetyDecl> = program
+        .declarations
+        .iter()
+        .filter_map(|d| match &d.node {
+            Declaration::Safety(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    for d in &program.declarations {
+        let Declaration::Intent(intent) = &d.node else {
+            continue;
+        };
+        for safety in &safeties {
+            for p in &intent.params {
+                let speaks_about_type = safety.params.iter().any(|sp| sp.ty == p.ty);
+                let binds = safety
+                    .params
+                    .iter()
+                    .any(|sp| sp.name == p.name && sp.ty == p.ty);
+                if !speaks_about_type || binds {
+                    continue;
+                }
+                diags.push(Diagnostic {
+                    level: soft,
+                    code: "S0010".to_string(),
+                    message: format!(
+                        "safety `{}` does not cover parameter `{}: {}` of intent `{}`",
+                        safety.name, p.name, p.ty, intent.name
+                    ),
+                    span: d.span.clone(),
+                    notes: vec![format!(
+                        "safety parameters bind by name: `{}({})` governs only an intent that \
+                         declares all of them, and only those parameters. Name the parameter \
+                         as the safety does if the rule should hold for it",
+                        safety.name,
+                        safety
+                            .params
+                            .iter()
+                            .map(|sp| format!("{}: {}", sp.name, sp.ty))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )],
+                });
+            }
+        }
+    }
+
     // ── Lifecycle checks (S0003–S0007) ──
     if opts.lifecycles {
         let own = Program {
@@ -226,7 +281,9 @@ fn lifecycle_diags(
 ) {
     // S0007: mirrors the verifier's V0020 at the structural level.
     for c in &sm.conflicts {
-        summary.self_contradictory_intents.push(c.intent.clone());
+        summary
+            .intents_with_conflicting_next_states
+            .push(c.intent.clone());
         diags.push(Diagnostic {
             level: DiagLevel::Error,
             code: "S0007".to_string(),
@@ -438,6 +495,88 @@ mod tests {
             vec![("S0001".into(), DiagLevel::Warning)]
         );
         assert_eq!(codes(src, true), vec![("S0001".into(), DiagLevel::Error)]);
+    }
+
+    /// A safety rule binds its parameters by name, so an intent parameter of
+    /// the same type under another name escapes it while the intent still
+    /// verifies green.
+    #[test]
+    fn safety_parameters_of_another_name_are_reported() {
+        const PAY: &str = "safety PayRule(o: Order) { invariant o.pay >= 0 }";
+        const PAIR: &str = "safety PairRule(o: Order, f: Flag) { invariant f.on ==> o.pay > 0 }";
+        let cases = [
+            ("same name", PAY, "o: Order", false, vec![]),
+            (
+                "other name",
+                PAY,
+                "order: Order",
+                false,
+                vec![(
+                    DiagLevel::Warning,
+                    "safety `PayRule` does not cover parameter `order: Order` of intent `Charge`",
+                )],
+            ),
+            (
+                "second parameter of the type",
+                PAY,
+                "o: Order, refund: Order",
+                false,
+                vec![(
+                    DiagLevel::Warning,
+                    "safety `PayRule` does not cover parameter `refund: Order` of intent `Charge`",
+                )],
+            ),
+            (
+                "other name under strict",
+                PAY,
+                "order: Order",
+                true,
+                vec![(
+                    DiagLevel::Error,
+                    "safety `PayRule` does not cover parameter `order: Order` of intent `Charge`",
+                )],
+            ),
+            ("unrelated type", PAY, "f: Flag", false, vec![]),
+            // Renaming cannot attach `PairRule`: the intent has no `f`.
+            (
+                "named parameter of a rule over two",
+                PAIR,
+                "o: Order",
+                false,
+                vec![],
+            ),
+            (
+                "other name for a rule over two",
+                PAIR,
+                "order: Order",
+                false,
+                vec![(
+                    DiagLevel::Warning,
+                    "safety `PairRule` does not cover parameter `order: Order` of intent `Charge`",
+                )],
+            ),
+        ];
+        for (case, safety, params, strict, expected) in cases {
+            let src = format!(
+                r#"
+                type Order {{ amount: Int  pay: Int }}
+                type Flag {{ on: Bool }}
+                {safety}
+                intent Charge({params}) {{ require true }}
+                "#
+            );
+            let (diags, _) = check_structure(&parse(&src), strict);
+            let found: Vec<(DiagLevel, String)> = diags
+                .into_iter()
+                .filter(|d| d.code == "S0010")
+                .map(|d| (d.level, d.message))
+                .collect();
+            let expected: Vec<(DiagLevel, String)> = expected
+                .into_iter()
+                .map(|(level, message)| (level, message.to_string()))
+                .collect();
+            assert_eq!(found, expected, "{case}");
+        }
     }
 
     /// The shape that surfaced S0008: a four-state lifecycle whose middle

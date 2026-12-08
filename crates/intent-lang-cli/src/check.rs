@@ -15,7 +15,7 @@ use intent_lang_core::program::{
     check_program_level, discover, line_col, resolve_file, LoadError, Loader, ProgramStructure,
     ResolvedFile,
 };
-use intent_lang_core::smt::{verify_vc, VerifyResult};
+use intent_lang_core::smt::{verify_vc, Counterexample, VerifyResult};
 use intent_lang_core::structure::{check_structure_with, StructureOptions, StructureSummary};
 use intent_lang_core::typeck::check_program_from;
 use intent_lang_core::vcgen::{generate_vcs, VcKind};
@@ -89,6 +89,9 @@ pub struct ResultJson {
     /// `skipped` | `asis-skipped`
     pub status: String,
     pub detail: Option<String>,
+    /// The model of a failed intent or theorem, one entry per state path;
+    /// `null` for every other result.
+    pub counterexample: Option<Counterexample>,
     /// `tobe` | `asis` | `current`
     pub lifecycle: String,
 }
@@ -257,17 +260,21 @@ fn check_file(
             .get(&vc.name)
             .copied()
             .unwrap_or(Lifecycle::Current);
-        let push = |report: &mut FileReport, status: &str, detail: Option<String>| {
+        let push = |report: &mut FileReport,
+                    status: &str,
+                    detail: Option<String>,
+                    counterexample: Option<Counterexample>| {
             report.results.push(ResultJson {
                 name: vc.name.clone(),
                 kind: kind.into(),
                 status: status.into(),
                 detail,
+                counterexample,
                 lifecycle: lifecycle_str(lc).into(),
             })
         };
         if lc == Lifecycle::AsIs && !opts.include_asis {
-            push(&mut report, "asis-skipped", None);
+            push(&mut report, "asis-skipped", None, None);
             continue;
         }
         if matches!(fmt, OutputFormat::Text) && opts.show_safety && !vc.safety_rules.is_empty() {
@@ -292,14 +299,22 @@ fn check_file(
             );
         }
         if let Some(reason) = &vc.unsupported {
-            push(&mut report, "skipped", Some(reason.clone()));
+            // A skipped theorem is not proved; `--strict` must not pass it.
+            if opts.strict {
+                report.ok = false;
+            }
+            push(&mut report, "skipped", Some(reason.clone()), None);
             continue;
         }
-        let (status, detail) = match verify_vc(&vc, prog) {
-            VerifyResult::Verified => ("verified", None),
-            VerifyResult::Failed { counterexample } => ("failed", Some(counterexample)),
-            VerifyResult::Unknown { reason } => ("unknown", Some(reason)),
-            VerifyResult::Error { message } => ("error", Some(message)),
+        let (status, detail, counterexample) = match verify_vc(&vc, prog) {
+            VerifyResult::Verified => ("verified", None, None),
+            VerifyResult::Failed { counterexample } => (
+                "failed",
+                Some(counterexample.to_string()),
+                Some(counterexample),
+            ),
+            VerifyResult::Unknown { reason } => ("unknown", Some(reason), None),
+            VerifyResult::Error { message } => ("error", Some(message), None),
             VerifyResult::SelfContradictory => (
                 "self-contradictory",
                 Some(
@@ -307,12 +322,13 @@ fn check_file(
                      (vacuous verification rejected)"
                         .to_string(),
                 ),
+                None,
             ),
         };
         if status != "verified" {
             report.ok = false;
         }
-        push(&mut report, status, detail);
+        push(&mut report, status, detail, counterexample);
     }
 
     for er in intent_lang_core::example::check_examples(prog) {
@@ -339,14 +355,15 @@ fn check_file(
             report.ok = false;
         }
         let name = match &er.title {
-            Some(t) => format!("example {} \"{t}\"", er.intent),
-            None => format!("example {}", er.intent),
+            Some(t) => format!("{} \"{t}\"", er.intent),
+            None => er.intent.clone(),
         };
         report.results.push(ResultJson {
             name,
             kind: "example".into(),
             status: status.into(),
             detail,
+            counterexample: None,
             lifecycle: "current".into(),
         });
     }
@@ -478,7 +495,13 @@ pub fn run(path: &Path, opts: CheckOptions, fmt: OutputFormat) -> bool {
         OutputFormat::Text => {
             println!(
                 "  {} {} file(s): {} verified, {} failed, {} unknown, {} error, {} self-contradictory, {} skipped, {} asis-skipped; {} error diagnostic(s), {} warning(s)\n",
-                if ok { "✅".green() } else { "❌".red() },
+                // Passing with skipped theorems is not a full pass: they were
+                // never proved.
+                match (ok, summary.skipped) {
+                    (false, _) => "❌".red(),
+                    (true, 0) => "✅".green(),
+                    (true, _) => "⚠️".yellow(),
+                },
                 summary.files,
                 summary.verified,
                 summary.failed,

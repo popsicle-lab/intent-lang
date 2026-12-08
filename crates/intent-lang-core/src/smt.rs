@@ -1,6 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 
 use intent_lang_syntax::ast::*;
+use serde::Serialize;
 use z3::{with_z3_config, Config, SatResult, Solver};
 
 use crate::vcgen::{VcKind, VerificationCondition};
@@ -11,7 +13,7 @@ use crate::vcgen::{VcKind, VerificationCondition};
 pub enum VerifyResult {
     Verified,
     Failed {
-        counterexample: String,
+        counterexample: Counterexample,
     },
     Unknown {
         reason: String,
@@ -24,6 +26,73 @@ pub enum VerifyResult {
     /// this check a contradictory intent would be *vacuously* "verified"
     /// (V0020, rfc-modeling-integrity D1).
     SelfContradictory,
+}
+
+/// The values a solver model gives each state path, in path order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Counterexample {
+    pub values: Vec<StateValue>,
+}
+
+/// One state path of a model, before and after the operation. A side is
+/// `None` when no assertion mentions it, so the model leaves it unconstrained;
+/// scalar inputs never have a post-state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StateValue {
+    pub path: String,
+    pub pre: Option<String>,
+    pub post: Option<String>,
+}
+
+impl Counterexample {
+    /// Group `(symbol, value)` model pairs by state path; a trailing `'`
+    /// marks the post-state.
+    fn from_model(model: Vec<(String, String)>) -> Self {
+        let mut by_path: BTreeMap<String, StateValue> = BTreeMap::new();
+        for (symbol, value) in model {
+            let (path, primed) = match symbol.strip_suffix('\'') {
+                Some(path) => (path.to_string(), true),
+                None => (symbol, false),
+            };
+            let entry = by_path.entry(path.clone()).or_insert(StateValue {
+                path,
+                pre: None,
+                post: None,
+            });
+            if primed {
+                entry.post = Some(value);
+            } else {
+                entry.pre = Some(value);
+            }
+        }
+        Self {
+            values: by_path.into_values().collect(),
+        }
+    }
+}
+
+/// `o.amount = 14, o.pay = 0 → -1`: a path the operation leaves unchanged
+/// shows one value.
+impl fmt::Display for Counterexample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, v) in self.values.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            match (&v.pre, &v.post) {
+                (Some(pre), Some(post)) if pre != post => write!(f, "{} = {pre} → {post}", v.path)?,
+                (Some(pre), _) => write!(f, "{} = {pre}", v.path)?,
+                (None, post) => write!(
+                    f,
+                    "{}' = {}",
+                    v.path,
+                    post.as_deref().unwrap_or("unconstrained")
+                )?,
+            }
+        }
+        Ok(())
+    }
 }
 
 // ── Type info for encoding ───────────────────────────────────
@@ -168,14 +237,11 @@ impl SmtEncoder {
                             .collect();
                         self.param_types.insert(name.clone(), type_name.clone());
                         for (field_name, sort) in &field_entries {
-                            let const_name = format!("{name}_{field_name}");
-                            self.declare_const(&const_name, sort);
-                            self.declare_const(&format!("{const_name}_prime"), sort);
+                            self.declare_state(&format!("{name}.{field_name}"), sort);
                         }
                     } else {
                         let sort = type_expr_to_smt(ty);
-                        self.declare_const(name, &sort);
-                        self.declare_const(&format!("{name}_prime"), &sort);
+                        self.declare_state(name, &sort);
                     }
                 }
                 _ => {}
@@ -224,6 +290,29 @@ impl SmtEncoder {
         self.lines.join("\n")
     }
 
+    /// Declare the pre- and post-state constants of a state path.
+    fn declare_state(&mut self, path: &str, sort: &str) {
+        self.declare_const(&state_symbol(path, false), sort);
+        self.declare_const(&state_symbol(path, true), sort);
+    }
+
+    /// Declare a field path the first time an expression names it.
+    /// Parameters and their direct fields are declared with the VC; this
+    /// covers nested fields (`home.frontDoor.locked`). A bare identifier is a
+    /// parameter or a quantified variable, both already bound.
+    fn declare_path(&mut self, path: &str) {
+        let Some((base, field)) = path.rsplit_once('.') else {
+            return;
+        };
+        if self.declared.contains(&state_symbol(path, false)) {
+            return;
+        }
+        let sort = self
+            .resolve_field_sort(base, field)
+            .unwrap_or_else(|| "Int".to_string());
+        self.declare_state(path, &sort);
+    }
+
     fn declare_const(&mut self, name: &str, sort: &str) {
         if self.declared.insert(name.to_string()) {
             self.emit(&format!("(declare-const {name} {sort})"));
@@ -259,26 +348,17 @@ impl SmtEncoder {
                 self.sanitize(name)
             }
 
-            Expr::Prime(inner) => {
-                let base = self.expr_to_smt(inner);
-                format!("{base}_prime")
-            }
-
-            Expr::FieldAccess(base, field) => {
-                let b = self.expr_to_smt(base);
-                let name = format!("{b}_{field}");
-                // Ensure this field constant is declared
-                if !self.declared.contains(&name) {
-                    // Try to find the sort from type info
-                    let sort = self
-                        .resolve_field_sort(&b, field)
-                        .unwrap_or_else(|| "Int".to_string());
-                    self.declare_const(&name, &sort);
-                    // Also declare primed
-                    self.declare_const(&format!("{name}_prime"), &sort);
+            Expr::Prime(_) | Expr::FieldAccess(..) => match state_path(&expr.node) {
+                Some((path, primed)) => {
+                    self.declare_path(&path);
+                    state_symbol(&path, primed)
                 }
-                name
-            }
+                // A field of an indexed element or a primed compound
+                // expression has no constant. The symbol is never declared,
+                // so Z3 drops the assertion and `load_solver` refuses to give
+                // a verdict.
+                None => UNENCODABLE.to_string(),
+            },
 
             Expr::Index(base, idx) => {
                 let b = self.expr_to_smt(base);
@@ -367,17 +447,13 @@ impl SmtEncoder {
                 .field_sort(type_name, field)
                 .map(|s| s.to_string());
         }
-        // Try to find nested: e.g., base_var = "home_frontDoor", field = "locked"
-        // Walk through all structs to find a match
-        for (_, fields) in &self.type_info.structs {
-            for (fname, fi) in fields {
-                let compound = format!("{base_var}_{fname}");
-                if compound == format!("{base_var}_{field}") {
-                    return Some(fi.sort.clone());
-                }
-            }
-        }
-        None
+        // Nested, e.g. base_var = "home.frontDoor", field = "locked": take
+        // the first struct that has a field of that name.
+        self.type_info
+            .structs
+            .values()
+            .find_map(|fields| fields.get(field))
+            .map(|fi| fi.sort.clone())
     }
 
     fn sanitize(&self, name: &str) -> String {
@@ -388,6 +464,38 @@ impl SmtEncoder {
             _ => name.to_string(),
         }
     }
+}
+
+/// Stands in for a state expression the encoder cannot name; see
+/// [`SmtEncoder::expr_to_smt`].
+const UNENCODABLE: &str = "|unencodable state expression|";
+
+/// The state path an expression names: `o.pay` is `("o.pay", false)` and
+/// `o.pay'` is `("o.pay", true)`. `None` for anything that is not a path.
+fn state_path(expr: &Expr) -> Option<(String, bool)> {
+    match expr {
+        Expr::Ident(name) => Some((name.clone(), false)),
+        Expr::FieldAccess(base, field) => match state_path(&base.node)? {
+            (path, false) => Some((format!("{path}.{field}"), false)),
+            (_, true) => None,
+        },
+        Expr::Prime(inner) => match state_path(&inner.node)? {
+            (path, false) => Some((path, true)),
+            (_, true) => None,
+        },
+        Expr::Paren(inner) => state_path(&inner.node),
+        _ => None,
+    }
+}
+
+/// The SMT constant of a state path, quoted so it keeps the path as
+/// written. An identifier cannot contain `.` or `'`, so no two paths share a
+/// constant (`x.a_b` and `x_a.b`, `s.stock_prime` and `s.stock'`), and a
+/// model names each value by its path. A plain identifier quoted is the same
+/// SMT-LIB symbol as unquoted, so scalar parameters still match their uses.
+fn state_symbol(path: &str, primed: bool) -> String {
+    let prime = if primed { "'" } else { "" };
+    format!("|{path}{prime}|")
 }
 
 // ── Z3 invocation (in-process, statically linked via `z3` crate) ──
@@ -460,7 +568,9 @@ pub fn run_z3(smt_input: &str) -> VerifyResult {
             SatResult::Sat => {
                 let counterexample = solver
                     .get_model()
-                    .map(|model| parse_z3_model(&model.to_string()))
+                    .map(|model| {
+                        Counterexample::from_model(parse_z3_model_pairs(&model.to_string()))
+                    })
                     .unwrap_or_default();
                 VerifyResult::Failed { counterexample }
             }
@@ -471,10 +581,11 @@ pub fn run_z3(smt_input: &str) -> VerifyResult {
     })
 }
 
-/// Parse Z3 model output into (flattened_name, value) pairs.
+/// Parse Z3 model output into (name, value) pairs.
 /// Handles both the `z3` crate's `name -> value` line format and
-/// SMT-LIB `(model (define-fun sender_balance () Int 100) ...)`.
-/// Names keep the flattened form (`sender_balance`, `sender_balance_prime`).
+/// SMT-LIB `(model (define-fun |sender.balance| () Int 100) ...)`.
+/// Quotes are stripped, so a state constant comes back as its path, with a
+/// trailing `'` for the post-state (`sender.balance`, `sender.balance'`).
 pub fn parse_z3_model_pairs(raw: &str) -> Vec<(String, String)> {
     // Format 1: `name -> value` per line (z3 crate Display).
     if raw.contains(" -> ") {
@@ -485,7 +596,10 @@ pub fn parse_z3_model_pairs(raw: &str) -> Vec<(String, String)> {
                 if name.is_empty() || name.contains(' ') {
                     continue;
                 }
-                pairs.push((name.to_string(), extract_smt_value(value.trim())));
+                pairs.push((
+                    name.trim_matches('|').to_string(),
+                    extract_smt_value(value.trim()),
+                ));
             }
         }
         return pairs;
@@ -500,7 +614,7 @@ pub fn parse_z3_model_pairs(raw: &str) -> Vec<(String, String)> {
         let name_end = remaining
             .find(|c: char| c.is_whitespace())
             .unwrap_or(remaining.len());
-        let name = remaining[..name_end].to_string();
+        let name = remaining[..name_end].trim_matches('|').to_string();
         remaining = &remaining[name_end..];
 
         // Skip past "() <sort> " to get value
@@ -516,21 +630,6 @@ pub fn parse_z3_model_pairs(raw: &str) -> Vec<(String, String)> {
         }
     }
     pairs
-}
-
-/// Human-readable rendering of a model (pre-state values only).
-fn parse_z3_model(raw: &str) -> String {
-    let assignments: Vec<String> = parse_z3_model_pairs(raw)
-        .into_iter()
-        .filter(|(name, _)| !name.ends_with("_prime"))
-        .map(|(name, value)| format!("{} = {}", name.replace('_', "."), value))
-        .collect();
-
-    if assignments.is_empty() {
-        raw.to_string()
-    } else {
-        assignments.join(", ")
-    }
 }
 
 /// Extract a value from SMT-LIB2 output (handles negative numbers like (- 1))
@@ -579,7 +678,8 @@ fn find_matching_paren(s: &str) -> Option<usize> {
 /// Outcome of solving a plain satisfiability query (no negated goal).
 #[derive(Debug, Clone)]
 pub enum SatOutcome {
-    /// Satisfiable, with the model as (flattened_name, value) pairs.
+    /// Satisfiable, with the model as (name, value) pairs; see
+    /// [`parse_z3_model_pairs`].
     Sat {
         model: Vec<(String, String)>,
     },

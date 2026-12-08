@@ -69,7 +69,7 @@
         "lifecycles_with_multiple_entries": [],
         "lifecycles_without_terminal": [],
         "states_trapped": [],
-        "self_contradictory_intents": []
+        "intents_with_conflicting_next_states": []
       },
       "ok": true
     },
@@ -101,6 +101,7 @@
           "kind": "intent",
           "status": "verified",
           "detail": null,
+          "counterexample": null,
           "lifecycle": "current"
         }
       ],
@@ -116,7 +117,7 @@
         "lifecycles_with_multiple_entries": [],
         "lifecycles_without_terminal": [],
         "states_trapped": [],
-        "self_contradictory_intents": []
+        "intents_with_conflicting_next_states": []
       },
       "ok": true
     }
@@ -139,7 +140,7 @@
       "lifecycles_with_multiple_entries": [],
       "lifecycles_without_terminal": [],
       "states_trapped": [],
-      "self_contradictory_intents": []
+      "intents_with_conflicting_next_states": []
     }
   },
   "summary": {
@@ -163,12 +164,14 @@
 | 字段 | 说明 |
 |---|---|
 | `files[].imports[]` | `{path, alias, resolved}`；`resolved` 为 `null` 表示没能加载（同时有 `E0010` 诊断） |
+| `files[].results[].name` | intent / theorem 名；`example` 是 `<Intent> "<标题>"`（没写标题时只有 intent 名），种类看 `kind` |
 | `files[].results[].kind` | `intent` \| `theorem` \| `example` |
 | `files[].results[].status` | `verified` \| `failed` \| `unknown` \| `error` \| `self-contradictory` \| `skipped` \| `asis-skipped` |
 | `files[].results[].lifecycle` | `tobe` \| `asis` \| `current`（无标注） |
-| `files[].results[].detail` | 反例、跳过原因或错误信息；`verified` 时为 `null` |
+| `files[].results[].detail` | 反例、跳过原因或错误信息；`verified` 时为 `null`。反例写成 `o.amount = 14, o.pay = 0 → -1`：操作前后不同的路径写两个值 |
+| `files[].results[].counterexample` | `failed` 的 intent / theorem 的反例，每条状态路径一项 `{path, pre, post}`（按路径排序）；`pre` / `post` 是操作前 / 后的值，求解器没约束到的一侧为 `null`（标量入参没有 `post`）。其余结果为 `null` |
 | `files[].structure` | 文件级结构检查的汇总；类型检查失败时没有这一段 |
-| `files[].ok` | 这个文件没有错误级诊断，且所有结果都是 `verified`、`skipped` 或 `asis-skipped` |
+| `files[].ok` | 这个文件没有错误级诊断，且所有结果都是 `verified`、`skipped` 或 `asis-skipped`；`--strict` 下 `skipped` 也算不通过（跳过的定理没有被证明） |
 | `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`） |
 | `summary` | 按 `status` 计数，外加错误级与警告级诊断的条数 |
 | `ok` | 所有文件 `ok`，且 `program.diagnostics` 里没有错误级诊断。为 `false` 时退出码 1 |

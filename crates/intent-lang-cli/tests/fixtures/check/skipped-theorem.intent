@@ -1,0 +1,19 @@
+// Clean under --strict except for one theorem the verifier cannot encode yet.
+type Account { balance: Int }
+
+goal "deposits add up" { realized_by: [Deposit] }
+
+intent Deposit(a: Account, amount: Int) {
+  modifies a.balance
+  require amount > 0
+  ensure a.balance' == a.balance + amount
+}
+
+example Deposit "deposit ten" {
+  given:  { a.balance: 5, amount: 10 }
+  expect: { a.balance': 15 }
+}
+
+theorem NonNegativeStaysNonNegative {
+  forall s: Account, s.balance >= 0 ==> s.balance + 1 > 0
+}

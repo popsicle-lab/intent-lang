@@ -8,7 +8,8 @@ pub struct VerificationCondition {
     pub kind: VcKind,
     /// Declarations needed (types, uninterpreted functions).
     pub declarations: Vec<SmtDecl>,
-    /// Assertions: requires + invariants(unprimed).
+    /// Assertions: requires, ensures, frame, and the pre-state form of
+    /// invariants that have one (see [`invariant_assumption`]).
     pub assumes: Vec<Spanned<Expr>>,
     /// Goal: ensures + invariants(as written, may contain primes).
     pub goals: Vec<Spanned<Expr>>,
@@ -186,7 +187,7 @@ fn frame_equalities(
 }
 
 /// Remove all Prime nodes from an expression (replace `x'` with `x`).
-pub fn unprime_expr(expr: &Spanned<Expr>) -> Spanned<Expr> {
+fn unprime_expr(expr: &Spanned<Expr>) -> Spanned<Expr> {
     let node = match &expr.node {
         Expr::Prime(inner) => return unprime_expr(inner),
         Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StringLit(_) | Expr::Ident(_) => {
@@ -293,6 +294,62 @@ pub fn invariant_goal(expr: &Spanned<Expr>) -> Spanned<Expr> {
     }
 }
 
+/// The pre-state assumption an `invariant` (on an intent or in a `safety`
+/// block) contributes to an operation, if it has one.
+///
+/// An invariant holds in every state, so the state before the operation is
+/// assumed to satisfy it: with its primes removed, since `sender.balance' >=
+/// 0` is the same single-state claim as `sender.balance >= 0`. An expression
+/// that compares a path before and after (`u.points' > u.points`) is a
+/// relation between the two states instead and has no pre-state form:
+/// removing its primes leaves `u.points > u.points`, which is unsatisfiable
+/// and would make every intent carrying it self-contradictory. It is only a
+/// proof obligation.
+pub fn invariant_assumption(expr: &Spanned<Expr>) -> Option<Spanned<Expr>> {
+    let mut primed = BTreeSet::new();
+    collect_primed_paths(expr, &mut primed);
+    let mut unprimed = BTreeSet::new();
+    collect_unprimed_paths(expr, &mut unprimed);
+    primed.is_disjoint(&unprimed).then(|| unprime_expr(expr))
+}
+
+/// Collect the paths that appear outside any Prime node.
+fn collect_unprimed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
+    match &expr.node {
+        Expr::Ident(name) => {
+            out.insert(name.clone());
+        }
+        Expr::FieldAccess(base, _) => match expr_path(&expr.node) {
+            Some(p) => {
+                out.insert(p);
+            }
+            None => collect_unprimed_paths(base, out),
+        },
+        Expr::Prime(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StringLit(_) => {}
+        Expr::Index(b, i) => {
+            collect_unprimed_paths(b, out);
+            collect_unprimed_paths(i, out);
+        }
+        Expr::BinOp(l, _, r) => {
+            collect_unprimed_paths(l, out);
+            collect_unprimed_paths(r, out);
+        }
+        Expr::UnaryOp(_, o) => collect_unprimed_paths(o, out),
+        Expr::IfThenElse(c, t, e) => {
+            collect_unprimed_paths(c, out);
+            collect_unprimed_paths(t, out);
+            collect_unprimed_paths(e, out);
+        }
+        Expr::Forall(_, b) | Expr::Exists(_, b) => collect_unprimed_paths(b, out),
+        Expr::Call(_, args) => {
+            for a in args {
+                collect_unprimed_paths(a, out);
+            }
+        }
+        Expr::Paren(inner) => collect_unprimed_paths(inner, out),
+    }
+}
+
 /// Does this safety rule say anything about the state `intent` operates on?
 ///
 /// A rule's variables are free symbols matched by name: `safety Cap(c:
@@ -308,8 +365,8 @@ pub fn invariant_goal(expr: &Spanned<Expr>) -> Spanned<Expr> {
 /// modifies a `Customer` under a different parameter name escapes the rule.
 /// It predates this function — the encoder has always resolved these to bare
 /// symbols — but a vacuous obligation hid it. See SPEC §5.
-fn safety_applies_to(rule: &SafetySource, intent: &IntentDecl) -> bool {
-    rule.params.iter().all(|sp| {
+pub(crate) fn safety_applies_to(safety_params: &[Param], intent: &IntentDecl) -> bool {
+    safety_params.iter().all(|sp| {
         intent
             .params
             .iter()
@@ -377,9 +434,7 @@ pub fn generate_vcs(prog: &Program) -> Vec<VerificationCondition> {
                         // Ensures DEFINE post-state — they are assumed
                         ClauseKind::Ensure => assumes.push(e.clone()),
                         ClauseKind::Invariant => {
-                            // Pre-state invariant: assumed (unprimed)
-                            assumes.push(unprime_expr(e));
-                            // Post-state invariant: must be proved
+                            assumes.extend(invariant_assumption(e));
                             goals.push(invariant_goal(e));
                         }
                     }
@@ -390,16 +445,16 @@ pub fn generate_vcs(prog: &Program) -> Vec<VerificationCondition> {
                     assumes.extend(frame_equalities(intent, &struct_fields, &frame));
                 }
 
-                // Safety rules: assume unprimed, prove primed. Only those
+                // Safety rules: assumed of the pre-state, proved of the post-state. Only those
                 // whose parameters this intent shares — the rest describe
                 // state it cannot reach.
                 let sr: Vec<SafetySource> = safety_rules
                     .iter()
-                    .filter(|rule| safety_applies_to(rule, intent))
+                    .filter(|rule| safety_applies_to(&rule.params, intent))
                     .cloned()
                     .collect();
                 for rule in &sr {
-                    assumes.push(unprime_expr(&rule.expr));
+                    assumes.extend(invariant_assumption(&rule.expr));
                     goals.push(invariant_goal(&rule.expr));
                 }
 
@@ -458,12 +513,12 @@ pub fn generate_vcs(prog: &Program) -> Vec<VerificationCondition> {
                     let mut r_goals = Vec::new();
                     for other in &intent.clauses {
                         if other.node.kind == ClauseKind::Invariant {
-                            r_assumes.push(unprime_expr(&other.node.expr));
+                            r_assumes.extend(invariant_assumption(&other.node.expr));
                             r_goals.push(invariant_goal(&other.node.expr));
                         }
                     }
                     for rule in &sr {
-                        r_assumes.push(unprime_expr(&rule.expr));
+                        r_assumes.extend(invariant_assumption(&rule.expr));
                         r_goals.push(invariant_goal(&rule.expr));
                     }
 
