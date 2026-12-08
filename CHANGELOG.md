@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 Breaking: SMT constants are named by their quoted path (`|o.pay|`, `|o.pay'|`) instead of
 `o_pay` / `o_pay_prime`, as `--show-smt` shows. In `intent.check_report`, example results are named
 `<Intent> "<title>"` without the `example ` prefix, and `structure.self_contradictory_intents` is
