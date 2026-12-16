@@ -1,5 +1,7 @@
 # 验收管线示例
 
+[English](README_en.md) · **简体中文** · [示例](../README_zh.md) · [下载](../../docs/DOWNLOAD_zh.md)
+
 演示从 `.intent` 需求到"实现是否满足需求"判定的完整链路
 （`docs/rfc-executable-acceptance.md`）。同一份 `transfer.intent` 有三份实现、
 三份绑定，对应三个适配器；它们也是适配器的回归夹具。
@@ -8,29 +10,51 @@
 
 | 文件 | 角色 |
 |------|------|
-| `transfer.intent` | 需求：子句标签、`modifies` frame、`else reject`、`example` 块、goal |
-| `transfer.intent.bind.toml` + `bank_demo.py` | `python-pytest` 绑定与被测实现 |
-| `go/transfer.intent.bind.toml` + `go/bank.go` | `go-test` 绑定与被测实现（拒绝：`errors.Is(err, ErrRejected)`） |
-| `rust/transfer.intent.bind.toml` + `rust/src/lib.rs` | `rust-cargo` 绑定与被测实现（拒绝：`Err(TransferError::…)`） |
+| [transfer.intent](transfer.intent) | 需求：子句标签、`modifies` frame、`else reject`、`example` 块、goal |
+| [Python 绑定](transfer.intent.bind.toml) + [bank_demo.py](bank_demo.py) | `python-pytest`，用 `pytest` 执行（拒绝：抛出 `TransferError`） |
+| [Go 绑定](go/transfer.intent.bind.toml) + [bank.go](go/bank.go) | `go-test`，用 `go test` 执行（拒绝：`errors.Is(err, ErrRejected)`） |
+| [Rust 绑定](rust/transfer.intent.bind.toml) + [lib.rs](rust/src/lib.rs) | `rust-cargo`，用 `cargo test` 执行（拒绝：`Err(TransferError::…)`） |
 
 ## 运行
 
-```bash
-# 需求自洽性（目标 A）：Z3 一致性 + reject 分支 + example 代入检查
-intent check examples/acceptance/transfer.intent
+从仓库根目录进入示例目录，后续命令都在 `examples/acceptance` 中执行。
 
-# 验收（目标 B）：生成测试 → 执行 → 按子句 ID 归并 → 门禁
-intent accept run examples/acceptance/transfer.intent                                         # Python
-intent accept run examples/acceptance/transfer.intent --binding examples/acceptance/go/transfer.intent.bind.toml
-intent accept run examples/acceptance/transfer.intent --binding examples/acceptance/rust/transfer.intent.bind.toml
+```sh
+cd examples/acceptance
+intent check --strict transfer.intent
+intent accept check --strict transfer.intent
+```
+
+`intent check` 验证需求、拒绝分支和两个示例（转账 300 元、全额转出 42 元）。
+`intent accept check` 检查默认绑定 `transfer.intent.bind.toml`，不运行实现。
+选择已安装工具链的语言，运行对应命令。只想生成测试而不执行时，把 `run` 换成 `gen`。
+
+**Python**（本目录的默认绑定）
+
+```sh
+intent accept run transfer.intent
+```
+
+**Go**
+
+```sh
+intent accept run transfer.intent --binding go/transfer.intent.bind.toml
+```
+
+**Rust**
+
+```sh
+intent accept run transfer.intent --binding rust/transfer.intent.bind.toml
 ```
 
 预期：三个适配器都是 9 个子句级验收项全部 passed，gate[strict] = pass，退出码 0。
 
 ## 注入缺陷
 
-```bash
-BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent [--binding …]
+在 POSIX shell 中以 Python 绑定为例，换成 Go 或 Rust 时追加上面相应的 `--binding` 参数。
+
+```sh
+BANK_DEMO_BUGGY=1 intent accept run transfer.intent
 ```
 
 三份实现都会多扣 1 元。三个适配器的报告在子句层面一致：失败归属到
@@ -39,6 +63,20 @@ BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent [--bindi
 退出码非零。`crates/intent-lang-cli/tests/adapters.rs` 对三个适配器各跑一遍
 有缺陷与无缺陷的情形，比较逐子句的结论。
 
+## 同时验收三份实现
+
+装齐三个工具链后，可以重复传入 `--binding`，把三份实现的结果合并到同一份报告中。此时要显式列出 Python 绑定。
+
+```sh
+intent accept run transfer.intent \
+  --binding transfer.intent.bind.toml \
+  --binding go/transfer.intent.bind.toml \
+  --binding rust/transfer.intent.bind.toml
+```
+
+合并后仍是 9 个子句 ID，不是 27 个。任意一份实现失败，对应子句就失败。
+需要并入手写测试结果时，用 `--coverage` 指定标有子句 ID 的 JUnit XML 或 `intent.external_coverage` JSON 文件。
+
 ## 产物
 
 `--out`（默认 `intent-accept/`）下：
@@ -46,18 +84,7 @@ BANK_DEMO_BUGGY=1 intent accept run examples/acceptance/transfer.intent [--bindi
 - `<绑定名>/acceptance_manifest.json` — 测试 ↔ 子句稳定 ID 映射，每份绑定一份
   （绑定名：`python`、`go`、`rust`，取自 `meta.name`）；
 - `acceptance_report.json` — `intent.acceptance_report` 工件，所有绑定与外部覆盖按子句合并
-  （schema 见 `docs/protocol/artifacts.md`）。
-
-三份绑定可以一次跑完、合并成一份报告，手写测试的结果用 `--coverage` 并入：
-
-```bash
-cd examples/acceptance
-intent accept run transfer.intent \
-  --binding transfer.intent.bind.toml \
-  --binding go/transfer.intent.bind.toml \
-  --binding rust/transfer.intent.bind.toml \
-  --coverage e2e-junit.xml
-```
+  （字段见[工件协议](../../docs/protocol/artifacts.md)）。
 
 生成的测试（确定性产物，勿手改）：
 

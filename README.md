@@ -1,273 +1,170 @@
 # intent-lang
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](Cargo.toml)
+**English** · [简体中文](README_zh.md) · [Download](docs/DOWNLOAD.md) · [Examples](examples/README.md) · [Language reference](docs/lang/SPEC_en.md)
+
+[![CI](https://github.com/popsicle-lab/intent-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/popsicle-lab/intent-lang/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/popsicle-lab/intent-lang)](https://github.com/popsicle-lab/intent-lang/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](Cargo.toml)
 
-A **requirements modeling DSL** with SMT verification.  
-Write business rules as logic — Z3 proves they are mutually consistent before you ship code.
+**Test your requirements before there's code to test.**
 
-> Not Dafny (no implementation proofs), not OpenAPI (no call contracts), not TLA+ (no protocol state machines).  
-> intent-lang models **requirements & invariants**, then checks that they do not contradict each other.  
-> See [POSITIONING.md](docs/lang/POSITIONING.md) for the full boundary.
+intent-lang is a requirements modeling language with **formal verification** built in.
+Write your business rules in a `.intent` file or ask an AI coding agent to draft them.
+`intent check` uses the [Z3 SMT solver](https://github.com/Z3Prover/z3) to find a
+counterexample or prove that a rule holds for every case your model allows.
 
----
+Verification runs locally. No application code, AI service, or handwritten proof required.
 
-## Quick start
+**Already have code?** With a binding file, [`intent accept`](examples/acceptance/README_en.md)
+generates and runs acceptance tests from the same rules for **Python** (`pytest`),
+**Go** (`go test`), and **Rust** (`cargo test`).
 
-### Install (recommended)
+## The ¥14 order nobody tried
 
-Download a prebuilt `intent` binary for your platform from **[Releases](https://github.com/popsicle-lab/intent-lang/releases)** (v0.1.1+ bundles Z3 — no separate install needed).
+A food delivery app accepts coupons like “¥10 off orders of ¥30 or more.”
+The discount can't exceed the minimum spend, so a coupon alone can never
+make the bill negative. Then Product proposes a promotion.
 
-### Build from source
+> **Finance's standing rule:** A meal can be free, but we can't pay someone to eat it.
+>
+> **Product's proposal:** Take ¥15 off every customer's first order, with or without a coupon.
 
-Requires [Rust](https://rustup.rs/), [CMake](https://cmake.org/), and a C++ toolchain (Z3 is vendored and linked statically).
+| First order | Coupon | Amount due | Result |
+| --- | --- | --- | --- |
+| ¥50 | ¥10 off ¥30 | 50 − 10 − 15 = **¥25** | Product's example passes |
+| ¥14 | None | 14 − 0 − 15 = **−¥1** | Finance's rule fails |
+
+**You supply the first row. Z3 finds the second.** Product and Finance can see
+exactly where their rules conflict before anyone writes the checkout code.
+
+## Try it
+
+[Download the CLI](docs/DOWNLOAD.md) for Linux, macOS, or Windows and put `intent`
+on your `PATH`. Z3 is included.
+
+Save this as `delivery.intent`. Amounts are in whole yuan. A coupon with zero
+threshold and zero discount represents an order without a coupon.
+
+```intent
+type Order  { amount: Int  due: Int }
+type Coupon { threshold: Int  discount: Int }
+type User   { isNew: Bool }
+
+@guardrail("Checkout")
+@doc("Finance allows free meals, not cash payouts.")
+goal "The amount due is never negative" {
+  realized_by: [Pricing, FirstOrder]
+}
+
+safety Pricing(order: Order, coupon: Coupon) {
+  invariant order.amount > 0
+  invariant 0 <= coupon.discount && coupon.discount <= coupon.threshold
+  invariant order.due >= 0
+}
+
+@tobe
+@doc("New customers can combine the welcome offer with one coupon.")
+intent FirstOrder(order: Order, coupon: Coupon, user: User) {
+  modifies order.due, user.isNew
+  require first: user.isNew else reject
+  require eligible: order.amount >= coupon.threshold else reject
+  ensure price: order.due' == order.amount - coupon.discount - 15
+  ensure used: user.isNew' == false
+}
+
+example FirstOrder "50 yuan with a coupon" {
+  given:  { order.amount: 50, order.due: 0, user.isNew: true,
+            coupon.threshold: 30, coupon.discount: 10 }
+  expect: { order.due': 25, user.isNew': false }
+}
+```
+
+`require` sets eligibility. `ensure` describes the result: the apostrophe in
+`order.due'` means **after checkout**. The `safety` rules must still hold then.
+
+```bash
+intent check --strict delivery.intent
+```
+
+This check **should fail** (exit code 1). Here's an excerpt from one run.
+Z3 may find a different counterexample.
+
+```text
+❌ intent FirstOrder — FAILED
+     coupon.discount = 0, coupon.threshold = 0, order.amount = 14,
+     order.due = 0 → -1, user.isNew = true → false
+✅ example FirstOrder "50 yuan with a coupon" — verified
+```
+
+### What formal verification adds
+
+The `example` checks **one order**: does the ¥50 meal cost ¥25? To verify the
+invariant, Z3 asks a different question: **can any eligible order satisfy the
+pricing formula and still end up with `order.due' < 0`?**
+
+One such order shows that the promotion can break Finance's rule.
+If Z3 proves that no such order exists,
+the guarantee holds for every eligible order under the stated assumptions.
+An `unknown` result is not a proof.
+
+Run `intent check --show-smt delivery.intent` to inspect the SMT-LIB formulas sent to Z3.
+
+## From a product brief to CI
+
+Start with one rule that's expensive to get wrong: a refund limit, an access
+policy, or a billing calculation. Keep the `.intent` file next to the code.
+
+| Question | What to use |
+| --- | --- |
+| What changed in this pull request? | `intent diff` shows which rules got stricter or looser. `intent impact` lists affected goals and coverage scenarios. |
+| What should we test? | `intent testspec` lists success scenarios and cases that violate each precondition. |
+| What did we miss? | `intent coverage` lists uncovered combinations of [declared dimensions](examples/requirements/billing.intent). `intent check --strict` flags missing examples and unreachable `@lifecycle` states. |
+| Can the team review it visually? | The [visualizer](tools/visualizer/README.md) renders goals and state transitions as Mermaid or interactive HTML. See the [support ticket walkthrough](examples/viz-demo/ticket/README_en.md). |
+| Can CI check a whole directory? | Try `intent --format json check --strict examples/acceptance` from the repository root for a [structured report](docs/protocol/artifacts.md). |
+
+**Does the code follow the rules?** `verified` applies to the model, not the
+implementation. `intent accept check` validates the mapping from operations to
+code. `intent accept gen` writes the tests for inspection. `intent accept run`
+generates and runs them, then reports failures by clause ID. In the
+[transfer demo](examples/acceptance/README_en.md), all three implementations
+can run in one command. A one-unit overcharge points to `TransferSafe/debit`.
+
+### Working with an AI coding agent
+
+An AI-generated rule and its example can share the same blind spot. Ask the
+agent to check the proposal against the business constraints:
+
+> Run `intent check --strict delivery.intent` without changing the requirements.
+> Explain which rule the counterexample violates and why the example still passes.
+
+Use [write-intent](.agents/skills/write-intent/SKILL.md) to draft proposed behavior
+(`@tobe`) from a product brief. For existing systems, start with
+[extract-facts](.agents/skills/extract-facts/SKILL.md), review the facts, then model
+current behavior (`@asis`). `intent trace` flags confirmed facts missing from the
+model. Use `intent check --include-asis` to check both kinds of intent.
+
+Z3 can only check the rules you wrote. Review the examples with the people who
+own the rules. Once they agree, use
+[implement-testspec](.agents/skills/implement-testspec/SKILL.md) in a fresh session
+so the agent writing acceptance tests doesn't silently change the requirements to fit the code.
+
+## Build and contribute
+
+Building from source requires [Rust](https://rustup.rs/), [CMake](https://cmake.org/),
+and a C++ toolchain to compile the bundled Z3. To exercise all three acceptance
+adapters, also install Go and Python 3 with `pytest`.
 
 ```bash
 git clone https://github.com/popsicle-lab/intent-lang.git
 cd intent-lang
-cargo build --release -p intent-lang-cli
-
-./target/release/intent check examples/basics/transfer.intent
+cargo build --release --locked -p intent-lang-cli
+./target/release/intent check --strict examples/acceptance/transfer.intent
+cargo test --workspace
 ```
 
-### Your first check
+Have a rule that's hard to express or a counterexample you didn't expect?
+[Open an issue](https://github.com/popsicle-lab/intent-lang/issues/new) with a small
+`.intent` file and the outcome you expected. Examples, documentation improvements,
+and pull requests are welcome.
 
-```intent
-safety NeverNegativeBalance(a: Account) {
-  invariant a.balance >= 0
-}
-
-@tobe
-intent TransferSafe(sender: Account, receiver: Account, amount: Int) {
-  require amount > 0
-  require sender.balance >= amount
-  ensure sender.balance' == sender.balance - amount
-  ensure receiver.balance' == receiver.balance + amount
-  invariant sender.balance' >= 0
-}
-```
-
-```bash
-$ intent check transfer.intent
-
-  ✅ safety  NeverNegativeBalance  — verified
-  ✅ intent  TransferSafe          — verified
-```
-
-When verification fails, Z3 returns a **counterexample** — concrete variable values that break your rules.
-
----
-
-## Why intent-lang?
-
-| Problem | How intent-lang helps |
-|---------|----------------------|
-| PRD rules contradict each other | `intent check` finds logical conflicts with counterexamples |
-| Requirements drift from code | `.intent` files are machine-readable SSOT for downstream tools |
-| LLM-generated specs are unreliable | Draft in natural language → formalize → **SMT gate** before merge |
-| "Did we cover all scenarios?" | `coverage` blocks + `intent coverage` surface missing dimensions |
-
-**Out of scope:** generating implementation code, proving algorithms correct, modeling distributed protocols, replacing unit tests or API schemas.
-
----
-
-## Features
-
-- **Declarative syntax** — `goal`, `safety`, `intent`, `theorem`, `coverage`, `example`, lifecycle `@tobe` / `@asis`, and visualization hints `@capability` / `@guardrail` / `@doc`
-- **Automatic verification** — Z3 via in-process SMT (no hand-written proofs), with
-  vacuity protection (self-contradictory intents can't go green)
-- **Modeling-integrity constructs** — clause labels (`ensure debit: ...`), frame
-  semantics (`modifies`), business-rule error paths (`require ... else reject`),
-  specification by example (`example` blocks checked by Z3)
-- **Executable acceptance** — `intent accept gen/run`: Z3-solved test inputs +
-  a declarative binding file → deterministic tests for pytest, `go test` or
-  `cargo test` → clause-ID-attributed acceptance report with a CI gate; several
-  bindings and hand-written tests tagged with clause IDs merge into one report
-  (see `examples/acceptance/`)
-- **Analysis tooling** — diff, impact, testspec, explain; JSON output for CI
-- **Visual exploration** — `intent-lang-visualizer` → Mermaid graphs & interactive HTML
-- **Domain plugins** — extend types and rules without changing the core language
-- **LLM-friendly** — small keyword set, close to natural language; Z3 is the final judge
-
----
-
-## CLI
-
-```bash
-intent check FILE.intent          # parse, type-check, verify (core command)
-intent check FILE.intent --strict # also fail on structural gaps (see below)
-intent trace FILE.intent          # audit a reverse-engineered .intent vs its facts.md
-intent coverage FILE.intent       # completeness hints from coverage blocks
-intent diff OLD NEW               # classify constraint changes
-intent impact OLD NEW             # affected goals / coverage
-intent testspec FILE.intent       # scenario rows for downstream test gen
-intent explain FILE TARGET        # plain-English summary of a declaration
-intent parse FILE.intent          # dump AST (debug)
-
-intent accept check FILE.intent   # binding (and --coverage tags) vs requirements, nothing run
-intent accept gen FILE.intent     # .intent + binding → deterministic pytest / go test / cargo test
-intent accept run FILE.intent     # run tests → clause-ID acceptance report + gate
-                                  #   --binding (repeatable), --coverage junit.xml|json,
-                                  #   --expect fail (tests written before the implementation)
-
-intent --format json check FILE   # machine-readable output for CI
-```
-
-Full walkthrough: [examples/USAGE.md](examples/USAGE.md)
-
-### Structural checks
-
-Z3 proves the clauses you wrote are consistent. It cannot tell you that the
-file models nothing coherent — a spec made of disconnected boolean flags, with
-no goal claiming any of it, verifies green. `intent check` also reports
-structure (`S0001`–`S0008`): intents no goal claims, intents without an
-`example`, and — for enums marked `@lifecycle` — unreachable states, missing
-creation edges, lifecycles with more than one entry point, and intents that
-assert two mutually exclusive next-states.
-
-An unreachable state and a self-contradictory transition are errors by default.
-The rest are warnings unless you pass `--strict`, because the tool cannot
-distinguish them from legitimate modeling choices: a file may model only the
-middle of a lifecycle, and a long-lived entity (`Active ↔ Frozen`) has no
-terminal state by design. `@asis` intents are exempt from the `example`
-requirement — they record what shipped code already does, so their examples come
-from production data rather than from the modeling session, and demanding them
-up front only produces invented values. See [SPEC §6.7.2](docs/lang/SPEC.md).
-
-The gate is calibrated against a golden pair in
-[`structure_gate.rs`](crates/intent-lang-core/tests/structure_gate.rs): two
-versions of one real service's requirements, before and after the author threw
-the first one away. Both verify green under Z3; only the discarded one trips the
-gate. Those tests fail if a change makes the gate agree about both.
-
-### Tracing reverse-engineered requirements
-
-When a `.intent` is derived from an existing codebase, the facts are extracted
-into a `facts.md` first and each one is reviewed by a human. `intent trace`
-checks the translation actually carried them over:
-
-```bash
-intent trace refund.intent        # finds refund.facts.md by convention
-```
-
-It reports confirmed facts that never became a clause, `fact_id` references
-that dangle or aren't confirmed, and suspicions still awaiting a human ruling.
-Dropping a requirement doesn't turn anything red — it just isn't there — so this
-is the only mechanical way to catch it.
-
----
-
-## Visualization
-
-Turn requirements structure into graphs for PRD reviews and gap analysis:
-
-```bash
-cargo build -p intent-lang-visualizer
-./tools/visualizer/demo.sh
-open examples/viz-demo/billing-all/index.html
-```
-
-| Graph | Shows |
-|-------|-------|
-| **Goal Graph** | `goal` → `realized_by` → safety / intent / theorem |
-| **Intent Graph** | Data flow between intents (`@tobe` / `@asis`) |
-| **Safety Network** | Which types each `safety` rule constrains |
-| **Coverage Matrix** | Scenario dimensions and uncovered combinations |
-
-**Example** — goal traceability from [transfer.intent](examples/basics/transfer.intent):
-
-```mermaid
-graph TD
-    G["Funds must not be created or destroyed"]:::goalNode
-    I(("TransferSafe")):::intentNode
-    T[["TransferPreservesTotal"]]:::theoremNode
-    G -->|realized_by| I
-    G -->|realized_by| T
-    T -.->|validates| I
-    classDef goalNode fill:#e1f5ff,stroke:#01579b,stroke-width:2px
-    classDef intentNode fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
-    classDef theoremNode fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
-```
-
-Gallery: [examples/viz-demo/](examples/viz-demo/) · Tool docs: [tools/visualizer/README.md](tools/visualizer/README.md)
-
----
-
-## Documentation
-
-### 📘 Language
-
-| Document | What you'll learn |
-|----------|-------------------|
-| [Positioning](docs/lang/POSITIONING.md) | What intent-lang **is / is not** — the top-level anchor for all design decisions |
-| [5-minute overview](docs/lang/README.md) | Core concepts at a glance |
-| [Syntax specification](docs/lang/SPEC.md) | Full EBNF, expression precedence, SMT encoding |
-| [Design decisions](docs/lang/DECISIONS.md) | Why hybrid syntax, SMT verification, and Rust |
-| [LLM integration](docs/lang/LLM.md) | LLM-assisted drafting + Z3 gatekeeping |
-
-### 🏗 Architecture
-
-| Document | What you'll learn |
-|----------|-------------------|
-| [Plugin system](docs/architecture/PLUGINS.md) | 4-layer plugin model and domain examples |
-| [Execution architecture](docs/architecture/EXECUTION.md) | 4-layer bridge: intent → plan → execute → verify |
-
-### 🎯 Use Cases
-
-| Document | What you'll learn |
-|----------|-------------------|
-| [Software development](docs/software/README.md) | PRD → intents → verification → tests / assertions / API contracts |
-| [Smart home](docs/smarthome/README.md) | Safety verification, conflict detection, platform comparison |
-
-### 🛠 Tools
-
-| Document | What you'll learn |
-|----------|-------------------|
-| [intent-lang-visualizer](tools/visualizer/README.md) | Goal / intent / safety / coverage graphs, Mermaid & interactive HTML |
-| [viz-demo gallery](examples/viz-demo/README.md) | Pre-built demos and regeneration workflow |
-| [CLI usage guide](examples/USAGE.md) | Full command-line walkthrough |
-
-### 📂 Examples
-
-| File | Description |
-|------|-------------|
-| [requirements/billing.intent](examples/requirements/billing.intent) | Requirements-modeling style — `goal` / `safety` / `@tobe` / `coverage` |
-| [basics/transfer.intent](examples/basics/transfer.intent) | Transfer verification + `@asis` counterexample demo |
-| [viz-demo/](examples/viz-demo/) | Interactive visualization gallery |
-
-Also see [PLAN.md](PLAN.md) (roadmap) and [CHANGELOG.md](CHANGELOG.md).
-
----
-
-## Development
-
-```bash
-cargo test --workspace              # run all tests
-cargo build -p intent-lang-cli           # CLI only
-cargo build -p intent-lang-visualizer    # visualization tool
-```
-
-| Component | Stack |
-|-----------|-------|
-| Parser | `logos` + recursive descent |
-| Verifier | Z3 (`z3` crate, `vendored`) |
-| CLI | `clap` |
-| Grammar (editor) | [tools/grammar/intent.tmLanguage.json](tools/grammar/intent.tmLanguage.json) |
-
----
-
-## Contributing
-
-Contributions welcome — issues, docs, examples, and tooling improvements especially.
-
-1. Fork & branch from `main`
-2. `cargo test --workspace` must pass
-3. Open a PR with a clear description of the change
-
-For large language or architecture changes, read [POSITIONING.md](docs/lang/POSITIONING.md) first — scope creep into "implementation language" or "protocol modeling" is intentionally out of bounds.
-
----
-
-## License
-
-[MIT](Cargo.toml) — see workspace `Cargo.toml` for the SPDX identifier.
+[Project scope](docs/lang/POSITIONING.md) · [Language design](docs/lang/DECISIONS.md) · [Editor support](tools/grammar/README.md) · [Changelog](CHANGELOG.md) · [MIT license](Cargo.toml)

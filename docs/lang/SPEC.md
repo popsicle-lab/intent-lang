@@ -1,6 +1,12 @@
 # intent-lang 语法规范
 
+[English](SPEC_en.md) · **简体中文** · [首页](../../README_zh.md) · [下载](../DOWNLOAD_zh.md) · [示例](../../examples/README_zh.md)
+
 > 本文档是 intent-lang 的权威语法参考。
+
+[意图](#3-意图声明) · [安全规则](#4-安全规则) · [验证结论](#69-验证结论的取值) · [模块](#8-模块系统) · [表达式](#9-表达式) · [SMT 编码](#10-smt-编码策略)
+
+语法示例可以是片段，`...` 表示省略的内容。可直接运行的完整示例请看[示例指南](../../examples/README_zh.md)。
 
 ---
 
@@ -86,8 +92,8 @@ intent TransferSafe(sender: Account, receiver: Account, amount: Int) {
 intent_decl ::= annotation* "intent" IDENT "(" param_list ")" "{" intent_item* "}"
 intent_item ::= modifies_clause | clause
 modifies_clause ::= "modifies" ("*" | path ("," path)*)
-clause      ::= clause_kw (IDENT ":")? expr ("else" "reject")?
-clause_kw   ::= "require" | "ensure" | "invariant"
+clause      ::= "require" (IDENT ":")? expr ("else" "reject")?
+              | ("ensure" | "invariant") (IDENT ":")? expr
 path        ::= IDENT ("." IDENT)*
 ```
 
@@ -213,11 +219,16 @@ theorem TransferPreservesTotal {
 theorem_decl ::= "theorem" IDENT "{" expr "}"
 ```
 
+当前编码器会跳过量词涉及结构体的定理，上面的语法示例也属于这种情况。跳过不代表证明通过（见 §6.9）。
+
 ---
 
 ## 6. 公理
 
-向 SMT solver 注入领域知识。被无条件假设为真。
+公理表达无需证明、直接假设为真的领域知识。
+
+> **当前实现限制：** 0.5.0 的 CLI 可以解析和类型检查 `axiom`，但不会把它加入验证条件。
+> 不要依赖公理得出验证结论。可以用 `intent check --show-smt` 查看实际提交给求解器的假设。
 
 ```intent
 axiom temp_monotonic {
@@ -258,8 +269,8 @@ goal_field ::= "rationale"   ":" STRING
 ```
 
 **类型检查**：`realized_by` 中的每个标识符必须是已声明的
-`safety` / `intent` / `theorem` 名字；否则发出 `W0010`（warning，
-不阻断 CI，但会出现在 `intent.check_report` 中）。
+`safety` / `intent` / `theorem` 名字；否则在 `intent.check_report` 中报告 `W0010`。
+默认是警告，目录检查时 `--strict` 将其提升为错误（见 §8.4）。
 
 **用途**：`intent impact` 通过 `realized_by` 反查"修改某条 intent
 影响哪些目标 / 哪些 stakeholder"，见 `docs/protocol/artifacts.md`。
@@ -347,7 +358,7 @@ intent CreateTicket(c: Customer, t: Ticket, o: Order) { ... }
 ## 6.7.2 生命周期标注 (@lifecycle — rfc-workflow-hardening D3)
 
 `@lifecycle` 标在 `enum` 上，声明"这个枚举是一条生命周期"。只有被声明的枚举才
-参与状态机结构检查（S0003–S0007）：
+参与状态机结构检查（S0003–S0008）：
 
 ```intent
 @lifecycle
@@ -423,8 +434,8 @@ binding      ::= path "'"? ":" literal
    代入后状态，有前状态形态的再代入前状态，见 §3），矛盾即报 `V0021` 并指出
    违反的具体子句 ——
    "公式自洽但不是作者想要的"从此可被抓住；
-2. **验收种子数据**：`intent accept gen` 把 example 生成第一批 pytest
-   用例（业务值比 Z3 求解的退化值质量高）；
+2. **验收种子数据**：`intent accept gen` 根据绑定把示例转为 Python（`pytest`）、
+   Go（`go test`）或 Rust（`cargo test`）用例，让业务选定的数值与求解器给出的见证值互补；
 3. **可读文档**：非程序员 stakeholder 能看懂具体数字。
 
 规则：`given`/`expect` 的值必须是字面量（`E0009`）；`expect` 的路径应为
@@ -449,7 +460,7 @@ primed（`W0012`）；`expect` 可以只写部分后状态，未写的字段遵�
 | `error` | 工具未能得出可信结论，拒绝作答 |
 | `skipped` | 编码器还不能表达（目前是带结构体量词的 `theorem`），没有被证明。默认不影响退出码，但总结行显示 ⚠️；`--strict` 下算不通过 |
 
-最后一项目前只有一个来源：发射的 SMT-LIB2 没有被 Z3 完整接受
+`error` 的一个来源是发射的 SMT-LIB2 没有被 Z3 完整接受
 （`Z3 rejected part of the generated SMT-LIB2 (N assertion(s) written, M accepted)`）。
 Z3 会**丢弃**无法解析的断言并继续求解，剩下一个约束更弱的问题；求解器于是照常
 给出 sat/unsat，而那个答案回答的不是提出的问题。检查器比对写出与收到的断言条数，
@@ -490,6 +501,9 @@ function_decl ::= "function" IDENT "(" param_list ")" "->" type_expr "{" expr "}
 
 intent-lang 有两种导入：**插件导入** 和 **文件导入**。
 
+> **当前实现限制：** 下表的插件列描述插件接口的设计。0.5.0 的 CLI 能解析插件路径，
+> 但不会加载插件包。项目间共享类型请使用文件导入。
+
 ```intent
 // 插件导入：加载类型 + safety + axiom + 函数
 import smarthome
@@ -526,7 +540,7 @@ import finance      // 定义了 Account
 import user         // 也定义了 Account
 
 // 用模块前缀消歧
-intent Checkout(wallet: finance.Account, profile: user.Account) {
+intent Checkout(wallet: finance.Account, profile: user.Account, price: Int) {
   require wallet.balance >= price
   require profile.authenticated
 }
@@ -540,11 +554,11 @@ import "./domains/order.intent"          // 前缀 order
 import "./domains/payment.intent"        // 前缀 payment
 
 // 两个文件名相同时，用 as 消歧
-import "./domains/payment/types.intent" as payment
+import "./domains/payment/types.intent" as billing
 import "./domains/user/types.intent" as user
 
-intent ProcessOrder(o: order.Order, wallet: payment.Account, profile: user.Account) {
-  require p.amount == o.total
+intent ProcessOrder(o: order.Order, wallet: billing.Account, profile: user.Account) {
+  require wallet.balance >= o.total
   require profile.authenticated
 }
 ```
@@ -583,23 +597,6 @@ module_name    ::= IDENT
 | `E0013` | 名字有歧义：同名类型来自两个导入、变体无法按类型解析、同一别名指向两个文件 |
 | `E0014` | 重复声明：同一文件里的 type / enum / function 重名；整个程序里的 intent / safety / theorem 重名 |
 
-### 8.4 程序：整目录检查
-
-`intent check <目录>` 把目录下（含子目录）所有 `.intent` 文件当作一个程序。不假设文件名和文件个数。
-
-- **每个文件仍是一个作用域**：类型检查、验证条件、`example` 都按文件做；文件之间共享类型只靠 `import`，没有“同目录自动可见”。一个文件里的 `safety` 只附加给同一文件里的 intent。
-- **程序级**做文件级看不到的检查：
-
-| 代码 | 检查 | 级别 |
-|---|---|---|
-| `E0014` | intent / safety / theorem 的名字在整个程序里唯一（它们被 `realized_by` 跨文件引用，也是子句 ID 的前缀） | 错误 |
-| `W0010` | `realized_by` 指向程序里不存在的声明 | 警告；`--strict` 下为错误 |
-| `S0009` | goal 的 `realized_by` 为空或没写 | 警告；`--strict` 下为错误 |
-| `S0001` | 程序里没有任何 goal 认领的 intent / safety | 警告；`--strict` 下为错误 |
-| `S0003`–`S0008` | 每个 `@lifecycle` 枚举的状态机，合并所有用到它的文件里的 intent 一起分析 | 与单文件时相同 |
-
-- 单文件检查（`intent check <文件>`）时，被导入的 `@lifecycle` 枚举不做状态机检查：它的迁移可能写在别的文件里，只看一个文件会报出不存在的缺陷。
-
 ### 8.3 注解
 
 ```intent
@@ -609,7 +606,9 @@ intent PaymentSafe(...) { ... }
 ```
 
 ```ebnf
-annotation  ::= "@" IDENT "(" annotation_args? ")"
+annotation      ::= "@" IDENT ("(" annotation_args? ")")?
+annotation_args ::= annotation_arg ("," annotation_arg)*
+annotation_arg  ::= (IDENT ":")? expr
 ```
 
 注解可以写在除 `import` 以外的任何声明前，全部保留在语法树里。参数不被解释（`@concept` 除外）。内置注解与位置：
@@ -626,6 +625,23 @@ annotation  ::= "@" IDENT "(" annotation_args? ")"
 - 未知注解名报 `W0013`（警告）。项目自己的注解用 `--allow-annotation <名字>` 登记（可重复）。
 - 内置注解写错位置、`@concept` 参数不对报 `W0014`（警告）。
 - 字段上不能写注解。
+
+### 8.4 程序：整目录检查
+
+`intent check <目录>` 把目录下（含子目录）所有 `.intent` 文件当作一个程序。不假设文件名和文件个数。
+
+- **每个文件仍是一个作用域**：类型检查、验证条件、`example` 都按文件做；文件之间共享类型只靠 `import`，没有“同目录自动可见”。一个文件里的 `safety` 只附加给同一文件里的 intent。
+- **程序级**做文件级看不到的检查：
+
+| 代码 | 检查 | 级别 |
+|---|---|---|
+| `E0014` | intent / safety / theorem 的名字在整个程序里唯一（它们被 `realized_by` 跨文件引用，也是子句 ID 的前缀） | 错误 |
+| `W0010` | `realized_by` 指向程序里不存在的声明 | 警告；`--strict` 下为错误 |
+| `S0009` | goal 的 `realized_by` 为空或没写 | 警告；`--strict` 下为错误 |
+| `S0001` | 程序里没有任何 goal 认领的 intent / safety | 警告；`--strict` 下为错误 |
+| `S0003`–`S0008` | 每个 `@lifecycle` 枚举的状态机，合并所有用到它的文件里的 intent 一起分析 | 与单文件时相同 |
+
+- 单文件检查（`intent check <文件>`）时，被导入的 `@lifecycle` 枚举不做状态机检查：它的迁移可能写在别的文件里，只看一个文件会报出不存在的缺陷。
 
 ---
 
@@ -674,9 +690,10 @@ binop ::= "==" | "!=" | "<" | "<=" | ">" | ">="
 | `Int` | `Int` |
 | `Bool` | `Bool` |
 | `String` | `String` |
-| struct | `(declare-datatype ...)` |
+| 结构体参数 | 每个字段单独声明前后状态常量，如 `\|o.pay\|` 和 `\|o.pay'\|` |
 | enum | `(declare-datatype ...)` |
 | `Seq<T>` | `(Array Int T)` |
+| `Set<T>` | `(Array T Bool)` |
 
 ### Intent 验证编码（反证法）
 
@@ -708,7 +725,7 @@ sat 时得到的模型即 happy-path 见证值（D8，同一次求解两用）�
 
 ## 11. 错误报告
 
-采用 rustc 风格的诊断信息：
+下面用 rustc 风格示意诊断信息。具体输出格式以 CLI 为准：
 
 ```
 error[E0001]: type mismatch
@@ -724,8 +741,8 @@ error[V0001]: verification failed
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ cannot be verified
    |
    = counterexample:
-       sender.balance = 100, amount = 10
-     expected: 149 == 160 (off-by-one)
+       sender.balance = 100, receiver.balance = 50, amount = 10
+     expected: 149 == 150 (off-by-one)
 ```
 
 ### 隐式安全规则展示
@@ -744,7 +761,8 @@ info[V0010]: verification context
      - HomeSafety.invariant[1]: !home.occupied ==> home.frontDoor.locked
      - HomeSafety.invariant[2]: home.frontDoor.open ==> !home.frontDoor.locked
    = effective verification condition:
-     (require_1 ∧ require_2 ∧ safety_1 ∧ safety_2) → (ensure_1 ∧ safety_1' ∧ safety_2')
+     (require_1 ∧ require_2 ∧ ensure_1 ∧ safety_1 ∧ safety_2 ∧ frame) → (safety_1' ∧ safety_2')
 ```
 
-这使得 LLM 可以理解失败原因，也让用户能审计验证过程。
+用 `intent check --show-safety` 可以查看实际生效的安全规则，`--show-smt` 可以查看求解器收到的公式。
+这些信息能帮助评审者和 AI 编程助手核对验证所依据的假设。
