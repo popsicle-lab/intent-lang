@@ -120,7 +120,7 @@ policy, or a billing calculation. Keep the `.intent` file next to the code.
 | What changed in this pull request? | `intent diff` compares two files or directories and has the solver decide which operations accept or promise more or less, with an example each. `intent impact` lists affected goals and coverage scenarios. |
 | What should we test? | `intent testspec` lists success scenarios and cases that violate each precondition. |
 | What did we miss? | `intent coverage` lists uncovered combinations of [declared dimensions](examples/requirements/billing.intent). `intent check --strict` flags missing examples and unreachable `@lifecycle` states. |
-| Can the team review it visually? | The [visualizer](tools/visualizer/README.md) renders goals and state transitions as Mermaid or interactive HTML. See the [support ticket walkthrough](examples/viz-demo/ticket/README_en.md). |
+| Can a tool show goals, rules and state machines? | `intent symbols` exports them as [JSON with source locations](docs/protocol/artifacts.md) for any review UI. This repository does not draw diagrams. |
 | Can CI check a whole directory? | Try `intent --format json check --strict examples/acceptance` from the repository root for a [structured report](docs/protocol/artifacts.md). |
 
 **Does the code follow the rules?** `verified` applies to the model, not the

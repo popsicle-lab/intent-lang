@@ -73,10 +73,13 @@ instead of `passed`, and the added scenarios find defects the old ones could not
 - `intent impact` leaves out goals whose operations were only reworded.
 - `old_file` / `new_file` are `old` / `new` in `intent.diff` and `intent.impact`.
 
-### Deprecated
+### Removed
 
-- `intent-lang-visualizer` gets no new features and will be removed once approved. What replaces each of
-  its outputs, and what has no replacement: `docs/visualizer-retirement.md`.
+- **`intent-lang-visualizer`**: the command, the library, and its HTML, Mermaid and DOT output. The data
+  behind them comes from `intent symbols`, `intent check` and `intent coverage`; the diagrams have no
+  replacement here. Published versions stay on crates.io. Migration: `docs/visualizer-retirement.md`.
+- `intent_lang_syntax::structure`: the state machine types and functions only the visualizer used. Use
+  `intent_lang_core::lifecycle`.
 
 ### Fixed
 

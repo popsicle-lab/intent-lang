@@ -420,10 +420,10 @@ During a migration, record the existing behavior with `@asis` and put the
 proposed commitments alongside it with `@tobe`. Reviewers can then compare
 the two without guessing which rules describe the target.
 
-## 6.7.1 Visualization annotations (`@capability`, `@guardrail`, `@doc`)
+## 6.7.1 Grouping and description annotations (`@capability`, `@guardrail`, `@doc`)
 
-These annotations control grouping and explanations in `intent-lang-visualizer`.
-They do not contribute constraints to Z3.
+These annotations group goals and describe declarations for readers. Downstream
+tools read them from `intent symbols`. They do not contribute constraints to Z3.
 
 ```intent
 @capability("Self-service support")
@@ -438,12 +438,12 @@ intent CreateTicket(c: Customer, t: Ticket, o: Order) { ... }
 
 | Annotation | Applies to | Meaning |
 | --- | --- | --- |
-| `@capability("group")` | `goal` | A capability the system provides. The positional argument identifies a topic group rendered as a subgraph. |
-| `@guardrail("group")` | `goal` | A constraint on a capability. Edges within a group do not require shared ownership of its operations. |
-| `@doc("sentence")` | `intent` or `goal` in these views | Human-readable text for goal graph and state machine legends and interactive HTML tooltips. |
+| `@capability("group")` | `goal` | A capability the system provides. The positional argument identifies its topic group. |
+| `@guardrail("group")` | `goal` | A constraint on the capabilities of a group. It need not share operations with them. |
+| `@doc("sentence")` | `intent` or `goal` | Human-readable description. |
 
-Without these annotations the visualizer uses a flat graph without a legend.
-See the [visualizer guide](../../tools/visualizer/GUIDE.md) for rendering details.
+All are optional: a goal without them has a null `kind` and `group` in
+`intent symbols`.
 
 ## 6.7.2 Lifecycle annotations (`@lifecycle`, workflow hardening D3)
 

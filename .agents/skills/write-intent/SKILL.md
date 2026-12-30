@@ -8,8 +8,7 @@ description: 把自然语言需求形式化为 intent-lang 的 .intent 文件，
 把用户的自然语言需求写成 `.intent` 文件，然后用 `intent check` 的反例反馈循环修正，直到全部 verified。
 
 > **自包含**：只依赖已安装的 `intent` 命令行。正文即全部规范与语法，不要去读、引用
-> 或依赖 intent-lang 源码仓库里的 RFC、SPEC、示例或其它文件。可选的可视化 companion
-> 二进制若未安装，跳过一切画图相关步骤，不影响形式化与 `intent check`。
+> 或依赖 intent-lang 源码仓库里的 RFC、SPEC、示例或其它文件。
 
 ## 统一 SSOT：PRD 与 facts 合流
 
@@ -34,7 +33,7 @@ facts.md   ──▶ write-intent ──▶ @asis intent（实然）     ──�
 3. **类型对齐领域实体**——用 `Order`、`ModelSpec`、`VerificationPhase` 等
    业务/type 名；禁止捏 `CheckSession` 这类只为过 Z3 的类型。
 4. **有阶段就用 `@lifecycle enum`**——管线类能力（验证、注册、基线确认）
-   用 require 源态 / ensure 次态，可视化与结构门控才能读出「系统在做什么」。
+   用 require 源态 / ensure 次态，结构门控与下游工具才能读出「系统在做什么」。
 5. **`fact_id` 是溯源注释，不是建模单位**——子句旁 `// F-XX-BEH-001` 即可；
    不为 trace 写恒真 ensure 或空 intent。
 
@@ -472,8 +471,7 @@ intent CreateTicketSoftReview(c: Customer, t: Ticket, o: Order) { ... }
 
 - `@doc` 是**非验证的补充散文**，不影响 Z3——纯给人看，别往里塞可验证语义；
 - 一行讲清"这个操作在业务上做什么/什么边界情形"，不要复述子句；
-- 若装了可选的可视化 companion，它会把 `@doc` 渲成图例/悬浮提示；没装也不影响
-  交付——`intent check --strict` 才是门槛。
+- 下游工具从 `intent symbols` 读取 `@doc` 用于展示；交付的门槛仍是 `intent check --strict`。
 
 ### 6. 禁止「一条 fact 一个 intent」（打卡式翻译）
 

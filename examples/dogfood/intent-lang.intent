@@ -9,7 +9,7 @@
 //   intent check --strict intent-lang.intent
 //   intent coverage  intent-lang.intent
 //   intent testspec  intent-lang.intent
-//   intent-lang-visualizer intent-lang.intent --all --output-dir examples/viz-demo/intent-lang-all
+//   intent symbols   intent-lang.intent
 // ============================================================
 
 // ----- 1. 领域类型 -----
