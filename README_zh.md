@@ -106,7 +106,7 @@ intent check --strict delivery.intent
 
 | 评审时想知道什么 | 怎么做 |
 | --- | --- |
-| 这次改动影响了什么？ | `intent diff` 标出哪些规则收紧了、哪些放宽了，`intent impact` 列出受影响的目标和覆盖场景。 |
+| 这次改动影响了什么？ | `intent diff` 比较两个文件或目录，由求解器判断每个操作的前提收紧还是放宽、承诺变多还是变少，并各给一个例子；`intent impact` 列出受影响的目标和覆盖场景。 |
 | 哪些情况需要测试？ | `intent testspec` 列出正常执行的场景，以及逐条违反前置条件的场景。 |
 | 哪些场景没考虑到？ | `intent coverage` 列出[已声明维度](examples/requirements/billing.intent)中未覆盖的组合。`intent check --strict` 能发现缺少示例、`@lifecycle` 中存在不可达状态等结构问题。 |
 | 能和产品一起看图评审吗？ | [可视化工具](tools/visualizer/README.md) 能把目标和状态迁移画成 Mermaid 图或交互式网页。可以先看[客服工单示例](examples/viz-demo/ticket/README.md)。 |

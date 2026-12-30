@@ -7,12 +7,12 @@
 //! coverage from hand-written tests. Each clause lists every source that
 //! exercised it; its status is the merge of theirs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 use crate::binding::Adapter;
-use crate::codegen::Manifest;
+use crate::codegen::{BranchReach, ConditionEntry, Manifest};
 use crate::coverage::{CoverageFormat, ExternalCoverage};
 
 // ── JUnit parsing (minimal) ───────────────────────────────────
@@ -111,6 +111,10 @@ pub enum ClauseStatus {
     Passed,
     /// At least one scenario failed.
     Failed,
+    /// Every scenario passed, but the clause's condition held in none of
+    /// them, so nothing was checked. Unlike `ManualPending`, a machine could
+    /// check it: with an example, or once the requirement is fixed.
+    Unexercised,
     /// Never evaluated: earlier assertions in every test failed first.
     Blocked,
     /// Only skipped external tests claim it.
@@ -163,9 +167,47 @@ pub struct ClauseResult {
     pub scenario: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Number of scenarios or external tests that exercised this clause.
+    /// Number of scenarios or external tests that evaluated this clause.
     pub scenarios: usize,
+    /// How many of `scenarios` had the clause's condition hold; all of them
+    /// for a clause without a condition. `None` when no scenario is known to
+    /// and the initial state does not decide it for some.
+    pub exercised: Option<usize>,
+    /// The condition of a conditional clause, over all bindings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<ConditionResult>,
     pub sources: Vec<ClauseSource>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConditionResult {
+    /// One entry per way the condition can hold.
+    pub branches: Vec<BranchResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchResult {
+    pub condition: String,
+    pub status: BranchStatus,
+    /// Evaluated scenarios in which this branch held and, where the
+    /// requirements allow it, no other branch did.
+    pub exercised: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BranchStatus {
+    Exercised,
+    Unexercised,
+    /// The `require` clauses exclude it; usually a mistake in the
+    /// requirements.
+    Unreachable,
+    /// The clauses contradict each other where it holds.
+    Contradictory,
+    /// The initial state does not decide whether it held.
+    Undetermined,
 }
 
 /// What one source says about one clause.
@@ -174,6 +216,7 @@ pub struct ClauseSource {
     pub source: String,
     pub status: ClauseStatus,
     pub scenarios: usize,
+    pub exercised: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,17 +249,41 @@ pub struct ManualCount {
 pub struct Summary {
     pub passed: usize,
     pub failed: usize,
+    pub unexercised: usize,
     pub blocked: usize,
     pub skipped: usize,
     pub manual_pending: usize,
     /// Generated tests run, over all bindings.
     pub tests_run: usize,
+    pub conditions: ConditionSummary,
+}
+
+/// How well the generated tests exercise the conditional clauses. External
+/// coverage does not count here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ConditionSummary {
+    /// Machine-checked clauses of the form `A ==> B`.
+    pub clauses: usize,
+    /// Those whose condition held in no evaluated scenario.
+    pub clauses_unexercised: usize,
+    /// Those for which that is not known.
+    pub clauses_undetermined: usize,
+    /// Ways the conditions can hold, by status.
+    pub branches: usize,
+    pub branches_exercised: usize,
+    pub branches_unexercised: usize,
+    pub branches_unreachable: usize,
+    pub branches_contradictory: usize,
+    pub branches_undetermined: usize,
+    /// Generated tests that exist to make a condition hold, over all
+    /// bindings.
+    pub tests_added: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GateMode {
-    /// Manual-pending and skipped clauses fail too.
+    /// Manual-pending, skipped and unexercised clauses fail too.
     Strict,
     Lenient,
 }
@@ -290,15 +357,82 @@ pub struct BindingRun<'a> {
 
 // ── Merge ─────────────────────────────────────────────────────
 
-/// Evaluated scenarios of one clause and its failures as (scenario, message).
+/// Tests that evaluated one clause and its failures as (scenario, message).
 #[derive(Default)]
 struct Evaluated<'a> {
-    scenarios: usize,
+    tests: BTreeSet<&'a str>,
     failures: Vec<(&'a str, String)>,
 }
 
-/// Clause → what one binding's tests say about it (D9).
-fn evaluate_binding(run: &BindingRun) -> BTreeMap<String, ClauseSource> {
+/// What one binding's tests say (D9).
+struct BindingResult {
+    clauses: BTreeMap<String, ClauseSource>,
+    conditions: BTreeMap<String, Vec<BranchResult>>,
+}
+
+/// `exercised` of a clause evaluated in `tests`.
+fn times_exercised(condition: Option<&ConditionEntry>, tests: &BTreeSet<&str>) -> Option<usize> {
+    let Some(c) = condition else {
+        return Some(tests.len());
+    };
+    let evaluated = |names: fn(&crate::codegen::BranchEntry) -> &Vec<String>| {
+        c.branches
+            .iter()
+            .flat_map(names)
+            .map(String::as_str)
+            .filter(|t| tests.contains(t))
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    match evaluated(|b| &b.tests) {
+        0 if evaluated(|b| &b.undetermined_tests) > 0 => None,
+        n => Some(n),
+    }
+}
+
+/// Status, and why, of a condition's clause whose scenarios all passed
+/// without the condition holding in any of them.
+fn unexercised(c: &ConditionEntry) -> (ClauseStatus, String) {
+    if c.branches.iter().any(|b| !b.tests.is_empty()) {
+        return (
+            ClauseStatus::Blocked,
+            "not evaluated where its condition holds — earlier assertions failed in those scenarios"
+                .to_string(),
+        );
+    }
+    let all = |r: BranchReach| c.branches.iter().all(|b| b.reach == r);
+    let reason = if all(BranchReach::Unreachable) || all(BranchReach::Contradictory) {
+        c.branches[0].reason.clone().unwrap_or_default()
+    } else {
+        "its condition held in no scenario — add an example in which it does".to_string()
+    };
+    (ClauseStatus::Unexercised, reason)
+}
+
+fn branch_results(c: &ConditionEntry, tests: &BTreeSet<&str>) -> Vec<BranchResult> {
+    let count = |names: &[String]| names.iter().filter(|t| tests.contains(t.as_str())).count();
+    c.branches
+        .iter()
+        .map(|b| {
+            let exercised = count(&b.tests_apart);
+            let status = match b.reach {
+                _ if exercised > 0 => BranchStatus::Exercised,
+                BranchReach::Unreachable => BranchStatus::Unreachable,
+                BranchReach::Contradictory => BranchStatus::Contradictory,
+                _ if count(&b.undetermined_tests) > 0 => BranchStatus::Undetermined,
+                _ => BranchStatus::Unexercised,
+            };
+            BranchResult {
+                condition: b.condition.clone(),
+                status,
+                exercised,
+                reason: b.reason.clone().filter(|_| exercised == 0),
+            }
+        })
+        .collect()
+}
+
+fn evaluate_binding(run: &BindingRun) -> BindingResult {
     let BindingRun { manifest, results } = run;
     let source = &manifest.binding_name;
     let by_name: BTreeMap<&str, &TestResult> =
@@ -318,7 +452,7 @@ fn evaluate_binding(run: &BindingRun) -> BTreeMap<String, ClauseSource> {
         };
         let Some(msg) = failure else {
             for id in &t.clause_ids {
-                runs.entry(id).or_default().scenarios += 1;
+                runs.entry(id).or_default().tests.insert(&t.name);
             }
             continue;
         };
@@ -333,52 +467,57 @@ fn evaluate_binding(run: &BindingRun) -> BTreeMap<String, ClauseSource> {
         for id in &t.clause_ids {
             if blamed.is_empty() || blamed.contains(&id) {
                 let entry = runs.entry(id).or_default();
-                entry.scenarios += 1;
+                entry.tests.insert(&t.name);
                 entry.failures.push((&t.scenario, first_line(&msg)));
             }
         }
     }
 
-    let mut out: BTreeMap<String, ClauseSource> = runs
-        .into_iter()
-        .map(
-            |(
-                id,
-                Evaluated {
-                    scenarios,
-                    failures,
-                },
-            )| {
-                let (status, detail, scenario, reason) = match failures.first() {
-                    Some((sc, msg)) => (
-                        ClauseStatus::Failed,
-                        Some(msg.clone()),
-                        Some(sc.to_string()),
-                        None,
-                    ),
-                    None if scenarios == 0 => (
-                        ClauseStatus::Blocked,
-                        None,
-                        None,
-                        Some(
-                            "not evaluated — earlier assertions failed in every scenario"
-                                .to_string(),
-                        ),
-                    ),
-                    None => (ClauseStatus::Passed, None, None, None),
-                };
-                let cs = ClauseSource {
-                    source: source.clone(),
-                    status,
-                    scenarios,
-                    detail,
-                    scenario,
-                    reason,
-                };
-                (id.to_string(), cs)
-            },
-        )
+    let condition_of: BTreeMap<&str, &ConditionEntry> = manifest
+        .conditions
+        .iter()
+        .map(|c| (c.clause_id.as_str(), c))
         .collect();
+    let mut conditions = BTreeMap::new();
+    let mut out: BTreeMap<String, ClauseSource> = BTreeMap::new();
+    for (id, Evaluated { tests, failures }) in runs {
+        let condition = condition_of.get(id).copied();
+        let exercised = times_exercised(condition, &tests);
+        let (mut detail, mut scenario, mut reason) = (None, None, None);
+        let status = match (failures.first(), condition) {
+            (Some((sc, msg)), _) => {
+                detail = Some(msg.clone());
+                scenario = Some(sc.to_string());
+                ClauseStatus::Failed
+            }
+            (None, _) if tests.is_empty() => {
+                reason =
+                    Some("not evaluated — earlier assertions failed in every scenario".to_string());
+                ClauseStatus::Blocked
+            }
+            (None, Some(c)) if exercised == Some(0) => {
+                let (status, why) = unexercised(c);
+                reason = Some(why);
+                status
+            }
+            _ => ClauseStatus::Passed,
+        };
+        if let Some(c) = condition {
+            conditions.insert(id.to_string(), branch_results(c, &tests));
+        }
+        out.insert(
+            id.to_string(),
+            ClauseSource {
+                source: source.clone(),
+                status,
+                scenarios: tests.len(),
+                exercised,
+                detail,
+                scenario,
+                reason,
+            },
+        );
+    }
     // A manual item of a clause that also has machine results keeps the
     // machine verdict.
     for m in &manifest.manual_items {
@@ -387,12 +526,16 @@ fn evaluate_binding(run: &BindingRun) -> BTreeMap<String, ClauseSource> {
                 source: source.clone(),
                 status: ClauseStatus::ManualPending,
                 scenarios: 0,
+                exercised: Some(0),
                 detail: None,
                 scenario: None,
                 reason: Some(m.reason.clone()),
             });
     }
-    out
+    BindingResult {
+        clauses: out,
+        conditions,
+    }
 }
 
 fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
@@ -402,6 +545,7 @@ fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
             source: cov.source.clone(),
             status: ClauseStatus::Skipped,
             scenarios: 0,
+            exercised: Some(0),
             detail: None,
             scenario: None,
             reason: None,
@@ -423,6 +567,60 @@ fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
                 }
             }
         }
+        // The author of a tagged test vouches that it exercises the clause.
+        e.exercised = Some(e.scenarios);
+    }
+    out
+}
+
+/// Merge one binding's branches of a condition into those seen so far. Every
+/// binding of an intent file has the same branches in the same order.
+fn merge_branches(into: &mut Vec<BranchResult>, from: Vec<BranchResult>) {
+    if into.is_empty() {
+        *into = from;
+        return;
+    }
+    for (a, b) in into.iter_mut().zip(from) {
+        let exercised = a.exercised + b.exercised;
+        if a.exercised == 0 && b.exercised > 0 {
+            *a = b;
+        }
+        a.exercised = exercised;
+    }
+}
+
+fn summarize_conditions(clauses: &[ClauseResult], runs: &[BindingRun]) -> ConditionSummary {
+    let mut out = ConditionSummary {
+        tests_added: runs
+            .iter()
+            .flat_map(|r| &r.manifest.tests)
+            .filter(|t| t.scenario.starts_with("exercises "))
+            .count(),
+        ..Default::default()
+    };
+    for branches in clauses
+        .iter()
+        .filter_map(|c| Some(&c.condition.as_ref()?.branches))
+    {
+        let any = |s: BranchStatus| branches.iter().any(|b| b.status == s);
+        out.clauses += 1;
+        if !any(BranchStatus::Exercised) {
+            if any(BranchStatus::Undetermined) {
+                out.clauses_undetermined += 1;
+            } else {
+                out.clauses_unexercised += 1;
+            }
+        }
+        for b in branches {
+            out.branches += 1;
+            *match b.status {
+                BranchStatus::Exercised => &mut out.branches_exercised,
+                BranchStatus::Unexercised => &mut out.branches_unexercised,
+                BranchStatus::Unreachable => &mut out.branches_unreachable,
+                BranchStatus::Contradictory => &mut out.branches_contradictory,
+                BranchStatus::Undetermined => &mut out.branches_undetermined,
+            } += 1;
+        }
     }
     out
 }
@@ -430,14 +628,16 @@ fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
 impl ClauseStatus {
     /// Merge priority, lowest wins: failed anywhere → failed; else passed
     /// anywhere → passed (a clause manual in one binding and passed in
-    /// another is covered); else blocked, skipped, manual-pending.
+    /// another is covered); else unexercised, blocked, skipped,
+    /// manual-pending.
     fn rank(self) -> u8 {
         match self {
             ClauseStatus::Failed => 0,
             ClauseStatus::Passed => 1,
-            ClauseStatus::Blocked => 2,
-            ClauseStatus::Skipped => 3,
-            ClauseStatus::ManualPending => 4,
+            ClauseStatus::Unexercised => 2,
+            ClauseStatus::Blocked => 3,
+            ClauseStatus::Skipped => 4,
+            ClauseStatus::ManualPending => 5,
         }
     }
 }
@@ -452,10 +652,15 @@ pub fn build_report(
     expect: Expect,
 ) -> AcceptanceReport {
     let mut per_clause: BTreeMap<String, Vec<ClauseSource>> = BTreeMap::new();
+    let mut conditions: BTreeMap<String, Vec<BranchResult>> = BTreeMap::new();
     let mut sources = Vec::new();
     for run in runs {
-        for (id, cs) in evaluate_binding(run) {
+        let result = evaluate_binding(run);
+        for (id, cs) in result.clauses {
             per_clause.entry(id).or_default().push(cs);
+        }
+        for (id, branches) in result.conditions {
+            merge_branches(conditions.entry(id).or_default(), branches);
         }
         let m = run.manifest;
         sources.push(SourceInfo::Binding {
@@ -489,17 +694,22 @@ pub fn build_report(
                 .min_by_key(|s| s.rank())
                 .unwrap_or(ClauseStatus::ManualPending);
             let decisive = srcs.iter().find(|s| s.status == status);
-            let scenarios = srcs
-                .iter()
-                .filter(|s| s.status == status)
-                .map(|s| s.scenarios)
-                .sum();
+            let agreeing = || srcs.iter().filter(|s| s.status == status);
+            let scenarios = agreeing().map(|s| s.scenarios).sum();
+            let exercised = match agreeing().filter_map(|s| s.exercised).sum() {
+                0 if agreeing().any(|s| s.exercised.is_none()) => None,
+                n => Some(n),
+            };
             ClauseResult {
                 status,
                 detail: decisive.and_then(|s| s.detail.clone()),
                 scenario: decisive.and_then(|s| s.scenario.clone()),
                 reason: decisive.and_then(|s| s.reason.clone()),
                 scenarios,
+                exercised,
+                condition: conditions
+                    .remove(&id)
+                    .map(|branches| ConditionResult { branches }),
                 id,
                 sources: srcs,
             }
@@ -535,7 +745,9 @@ pub fn build_report(
                         mc.failed += 1;
                         mc.total += 1;
                     }
-                    Some(ClauseStatus::Blocked | ClauseStatus::Skipped) => mc.total += 1,
+                    Some(
+                        ClauseStatus::Unexercised | ClauseStatus::Blocked | ClauseStatus::Skipped,
+                    ) => mc.total += 1,
                     Some(ClauseStatus::ManualPending) => pending += 1,
                     // Clause exists but produced no test and no manual item
                     // (e.g. plain require) — not an acceptance subject.
@@ -557,12 +769,14 @@ pub fn build_report(
     let summary = Summary {
         passed: count(ClauseStatus::Passed),
         failed: count(ClauseStatus::Failed),
+        unexercised: count(ClauseStatus::Unexercised),
         blocked: count(ClauseStatus::Blocked),
         skipped: count(ClauseStatus::Skipped),
         manual_pending: count(ClauseStatus::ManualPending),
         tests_run: runs.iter().map(|r| r.results.len()).sum(),
+        conditions: summarize_conditions(&clauses, runs),
     };
-    let pending = summary.manual_pending + summary.skipped;
+    let pending = summary.manual_pending + summary.skipped + summary.unexercised;
     let unexpected_passes: Vec<String> = match expect {
         Expect::Pass => Vec::new(),
         Expect::Fail => runs

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use intent_lang_core::analysis::{
     clause_index, intent_lifecycle, ClauseInfo, Executability, Lifecycle,
 };
-use intent_lang_core::vcgen::intent_frame;
-use intent_lang_core::witness::{program_witnesses, ScenarioWitness, WitnessKind};
+use intent_lang_core::vcgen::{intent_frame, invariant_goal};
+use intent_lang_core::witness::{program_witnesses, Reach, ScenarioWitness, WitnessKind};
 use intent_lang_syntax::ast::*;
 use serde::{Deserialize, Serialize};
 
@@ -39,8 +39,47 @@ pub struct Manifest {
     pub manual_items: Vec<ManualItem>,
     /// All machine clause IDs covered by at least one test.
     pub machine_clause_ids: Vec<String>,
+    /// Every machine-checked conditional clause (`A ==> B`) and the tests in
+    /// which its condition holds. A clause without a condition is not listed.
+    pub conditions: Vec<ConditionEntry>,
     /// goal name → clause IDs (via realized_by → intent clauses).
     pub goal_clauses: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConditionEntry {
+    pub clause_id: String,
+    /// The ways the condition can hold, one per side of every `||`.
+    pub branches: Vec<BranchEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BranchEntry {
+    pub condition: String,
+    pub reach: BranchReach,
+    /// Why no state reaches the branch, or why that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Tests whose initial state makes the branch hold.
+    pub tests: Vec<String>,
+    /// Those of `tests` in which no other branch of the clause holds, unless
+    /// the requirements make that impossible.
+    pub tests_apart: Vec<String>,
+    /// Tests whose initial state does not tell whether the branch holds.
+    pub undetermined_tests: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BranchReach {
+    /// Some state satisfies the requirements with the branch holding.
+    Reachable,
+    /// The `require` clauses exclude every state in which it holds.
+    Unreachable,
+    /// Where it holds, the clauses ask for incompatible outcomes.
+    Contradictory,
+    /// The solver was not asked or gave no answer.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +205,106 @@ pub(crate) enum TExpr {
     Ite(Box<TExpr>, Box<TExpr>, Box<TExpr>),
 }
 
+/// The initial value of every parameter and state path a case sets.
+type InitialState = BTreeMap<String, Lit>;
+
+impl TExpr {
+    /// The value in a case that starts from `state`; `None` when that does
+    /// not decide it (post-state, a value the case does not set, overflow).
+    fn eval(&self, state: &InitialState) -> Option<Lit> {
+        match self {
+            TExpr::Lit(l) => Some(l.clone()),
+            TExpr::Param(p) => state.get(p).cloned(),
+            TExpr::Pre(path) => state.get(path).cloned(),
+            TExpr::Post(_) => None,
+            TExpr::Not(x) => match x.eval(state)? {
+                Lit::Bool(b) => Some(Lit::Bool(!b)),
+                _ => None,
+            },
+            TExpr::Neg(x) => match x.eval(state)? {
+                Lit::Int(v) => v.checked_neg().map(Lit::Int),
+                _ => None,
+            },
+            TExpr::Ite(c, t, e) => match c.eval(state)? {
+                Lit::Bool(true) => t.eval(state),
+                Lit::Bool(false) => e.eval(state),
+                _ => None,
+            },
+            TExpr::Bin(l, op, r) => eval_bin(l.eval(state), *op, r.eval(state)),
+        }
+    }
+
+    fn holds(&self, state: &InitialState) -> Option<bool> {
+        match self.eval(state)? {
+            Lit::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+fn eval_bin(l: Option<Lit>, op: BinOp, r: Option<Lit>) -> Option<Lit> {
+    // One side can decide a connective on its own.
+    let decided = match op {
+        BinOp::And => [&l, &r].contains(&&Some(Lit::Bool(false))).then_some(false),
+        BinOp::Or => [&l, &r].contains(&&Some(Lit::Bool(true))).then_some(true),
+        BinOp::Implies => {
+            (l == Some(Lit::Bool(false)) || r == Some(Lit::Bool(true))).then_some(true)
+        }
+        _ => None,
+    };
+    if let Some(b) = decided {
+        return Some(Lit::Bool(b));
+    }
+    let same = |a: &Lit, b: &Lit| match (a, b) {
+        (Lit::Absent(_), _) | (_, Lit::Absent(_)) => None,
+        // A variant literal whose enum is not known compares by name.
+        (Lit::Enum { variant: a, .. }, Lit::Enum { variant: b, .. }) => Some(a == b),
+        _ => Some(a == b),
+    };
+    match (l?, op, r?) {
+        (a, BinOp::Eq, b) => same(&a, &b).map(Lit::Bool),
+        (a, BinOp::Neq, b) => same(&a, &b).map(|eq| Lit::Bool(!eq)),
+        (Lit::Bool(a), BinOp::And, Lit::Bool(b)) => Some(Lit::Bool(a && b)),
+        (Lit::Bool(a), BinOp::Or, Lit::Bool(b)) => Some(Lit::Bool(a || b)),
+        (Lit::Bool(a), BinOp::Implies, Lit::Bool(b)) => Some(Lit::Bool(!a || b)),
+        (Lit::Int(a), op, Lit::Int(b)) => match op {
+            BinOp::Add => a.checked_add(b).map(Lit::Int),
+            BinOp::Sub => a.checked_sub(b).map(Lit::Int),
+            BinOp::Mul => a.checked_mul(b).map(Lit::Int),
+            BinOp::Div => a.checked_div_euclid(b).map(Lit::Int),
+            BinOp::Mod => a.checked_rem_euclid(b).map(Lit::Int),
+            BinOp::Lt => Some(Lit::Bool(a < b)),
+            BinOp::Le => Some(Lit::Bool(a <= b)),
+            BinOp::Gt => Some(Lit::Bool(a > b)),
+            BinOp::Ge => Some(Lit::Bool(a >= b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The initial state a case sets up. A field its `construct` template never
+/// mentions is left out: the object starts with whatever its constructor
+/// chooses.
+fn initial_state(inits: &[Init]) -> InitialState {
+    let mut state = InitialState::new();
+    for init in inits {
+        match &init.value {
+            InitValue::Scalar(l) => {
+                state.insert(init.param.to_string(), l.clone());
+            }
+            InitValue::Struct { construct, fields } => {
+                for (name, l) in fields {
+                    if construct.contains(&format!("{{{name}}}")) {
+                        state.insert(format!("{}.{name}", init.param), l.clone());
+                    }
+                }
+            }
+        }
+    }
+    state
+}
+
 /// One assertion. A failing assertion reports
 /// `clause <clause_id> violated: <message>`, which is how results are
 /// attributed back to clauses.
@@ -204,6 +343,8 @@ pub(crate) struct Case<'a> {
     pub comment: String,
     pub inits: Vec<Init<'a>>,
     pub expect: Expect<'a>,
+    /// Drop the case when an earlier one starts from the same state.
+    pub only_if_new: bool,
 }
 
 // ── Values ────────────────────────────────────────────────────
@@ -399,6 +540,10 @@ impl<'a> IntentPlan<'a> {
                     variant: variant.clone(),
                 }))
             }
+            // `invariant_goal` primes every field access, `Status.Pending` too.
+            Expr::Prime(inner) if matches!(&inner.node, Expr::FieldAccess(b, _) if model.enum_named(&b.node).is_some()) => {
+                self.texpr(model, inner)
+            }
             Expr::Prime(inner) => {
                 let path = flatten_path(&inner.node)
                     .ok_or_else(|| Untranslatable::new("primed non-path expression"))?;
@@ -498,6 +643,7 @@ struct Sink {
     code: String,
     tests: Vec<TestEntry>,
     manual: Vec<ManualItem>,
+    conditions: Vec<ConditionEntry>,
 }
 
 impl Sink {
@@ -520,6 +666,7 @@ pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
         code: String::new(),
         tests: Vec::new(),
         manual: Vec::new(),
+        conditions: Vec::new(),
     };
 
     for d in &prog.declarations {
@@ -604,6 +751,7 @@ pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
             tests: sink.tests,
             manual_items: manual,
             machine_clause_ids: machine_ids,
+            conditions: sink.conditions,
             goal_clauses,
         },
         test_path,
@@ -643,7 +791,13 @@ fn gen_intent(
             );
             continue;
         }
-        match plan.texpr(model, &cl.node.expr) {
+        // An invariant is checked as it is proved: of the post-state. Read as
+        // written, `invariant x >= 0` would only test the input.
+        let checked = match cl.node.kind {
+            ClauseKind::Invariant => invariant_goal(&cl.node.expr),
+            _ => cl.node.expr.clone(),
+        };
+        match plan.texpr(model, &checked) {
             Ok(expr) => checks.push(Check {
                 clause_id: info.id.clone(),
                 expr,
@@ -668,12 +822,26 @@ fn gen_intent(
         }
     }
 
-    let emit =
+    let mut conditions = planned_conditions(model, plan, witness, &checks);
+    let mut applied: Vec<InitialState> = Vec::new();
+    let mut emit =
         |sink: &mut Sink, base: String, scenario: String, case: Case, ids_on_failure: &[String]| {
+            let state = initial_state(&case.inits);
+            let applies = matches!(case.expect, Expect::Apply(_));
+            // An example or another witness already runs this very case.
+            if case.only_if_new && applied.contains(&state) {
+                return;
+            }
             let name = lang.test_name(&base);
             match lang.render_case(&cx, &name, &case) {
                 Ok(code) => {
                     sink.code.push_str(&code);
+                    if applies {
+                        for c in &mut conditions {
+                            c.record(&name, &state);
+                        }
+                        applied.push(state);
+                    }
                     let (clause_ids, expect_reject) = match &case.expect {
                         Expect::Apply(cs) => {
                             let mut ids: Vec<String> = Vec::new();
@@ -721,6 +889,12 @@ fn gen_intent(
 
     if let Some(w) = witness {
         for sc in &w.scenarios {
+            // A clause that is not checked needs no scenario of its own.
+            if sc.kind == WitnessKind::Condition
+                && !checks.iter().any(|c| sc.clause_ids.contains(&c.clause_id))
+            {
+                continue;
+            }
             let case = match witness_case(model, plan, binding, sc, &checks) {
                 Ok(Some(case)) => case,
                 Ok(None) => continue,
@@ -753,6 +927,87 @@ fn gen_intent(
         .filter(|id| !covered.contains(id.as_str()))
         .collect();
     sink.manual(&lost, "no generated test case could exercise this clause");
+    sink.conditions
+        .extend(conditions.into_iter().map(|c| c.entry));
+}
+
+/// The condition of a checked clause, with its branches ready to evaluate.
+struct PlannedCondition {
+    entry: ConditionEntry,
+    /// Per branch: its expression and the branches it can hold apart from.
+    branches: Vec<(TExpr, Vec<usize>)>,
+}
+
+impl PlannedCondition {
+    fn record(&mut self, test: &str, state: &InitialState) {
+        let holds: Vec<Option<bool>> = self.branches.iter().map(|(e, _)| e.holds(state)).collect();
+        for (k, branch) in self.entry.branches.iter_mut().enumerate() {
+            match holds[k] {
+                Some(true) => {
+                    branch.tests.push(test.to_string());
+                    if self.branches[k].1.iter().all(|o| holds[*o] == Some(false)) {
+                        branch.tests_apart.push(test.to_string());
+                    }
+                }
+                Some(false) => {}
+                None => branch.undetermined_tests.push(test.to_string()),
+            }
+        }
+    }
+}
+
+fn planned_conditions(
+    model: &Model,
+    plan: &IntentPlan,
+    witness: Option<&intent_lang_core::witness::IntentWitnesses>,
+    checks: &[Check],
+) -> Vec<PlannedCondition> {
+    let mut out = Vec::new();
+    for c in witness.map_or(&[][..], |w| &w.conditions) {
+        if !checks.iter().any(|k| k.clause_id == c.clause_id) {
+            continue;
+        }
+        let branches: Result<Vec<_>, Untranslatable> = c
+            .branches
+            .iter()
+            .map(|b| Ok((plan.texpr(model, &b.expr)?, b.apart_from.clone())))
+            .collect();
+        // The whole clause translated, so its condition does too.
+        let Ok(branches) = branches else { continue };
+        let entries = c.branches.iter().map(|b| {
+            let (reach, reason) = match &b.reach {
+                Reach::Reachable => (BranchReach::Reachable, None),
+                Reach::Unreachable => (
+                    BranchReach::Unreachable,
+                    Some("the condition can never hold when every require holds".to_string()),
+                ),
+                Reach::Contradictory => (
+                    BranchReach::Contradictory,
+                    Some(
+                        "the clauses ask for incompatible outcomes whenever the condition holds"
+                            .to_string(),
+                    ),
+                ),
+                Reach::Unknown(m) => (BranchReach::Unknown, Some(m.clone())),
+            };
+            BranchEntry {
+                condition: b.text.clone(),
+                reach,
+                reason,
+                tests: Vec::new(),
+                tests_apart: Vec::new(),
+                undetermined_tests: Vec::new(),
+            }
+        });
+        out.push(PlannedCondition {
+            entry: ConditionEntry {
+                clause_id: c.clause_id.clone(),
+                branches: entries.collect(),
+            },
+            branches,
+        });
+    }
+    out
 }
 
 fn example_case<'a>(
@@ -808,6 +1063,7 @@ fn example_case<'a>(
         ),
         inits,
         expect: Expect::Apply(all),
+        only_if_new: false,
     })
 }
 
@@ -821,8 +1077,12 @@ fn witness_case<'a>(
     checks: &[Check],
 ) -> Result<Option<Case<'a>>, Untranslatable> {
     let expect = match sc.kind {
-        WitnessKind::Happy | WitnessKind::Boundary if checks.is_empty() => return Ok(None),
-        WitnessKind::Happy | WitnessKind::Boundary => Expect::Apply(checks.to_vec()),
+        WitnessKind::Happy | WitnessKind::Boundary | WitnessKind::Condition => {
+            if checks.is_empty() {
+                return Ok(None);
+            }
+            Expect::Apply(checks.to_vec())
+        }
         WitnessKind::ViolatesRequire if !sc.expect_reject => return Ok(None),
         WitnessKind::ViolatesRequire => {
             let Some(clause_id) = sc.clause_ids.first() else {
@@ -857,5 +1117,6 @@ fn witness_case<'a>(
         comment,
         inits,
         expect,
+        only_if_new: sc.kind == WitnessKind::Condition,
     }))
 }

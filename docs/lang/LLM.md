@@ -145,14 +145,15 @@ LLM 看到 Z3 反例（结构化 `variable = value`）后能精准修正子句�
 ### 4. 变更影响（diff + impact）
 
 ```
-old.intent + new.intent
+旧版本 + 新版本（两个文件，或两个目录）
   ├─ intent diff --format json   → intent.diff
   └─ intent impact --format json → intent.impact
        └─ affected_goals/stakeholders/coverages 自动写入 PR 描述
 ```
 
-LLM 看到 `classification=tightened` 时能自动起草迁移说明；
-看到 `reshaped` 时应当主动要求人工 review。
+LLM 看到 `precondition.direction` 为 `tighter` 时能用 `excluded` 里的例子起草迁移说明；
+看到 `looser`、`weaker`、`mixed` 或 `undetermined` 时应当主动要求人工 review；
+两项都是 `unchanged` / `equivalent` 且 `reject`、`frame` 为空的，只换了写法，可以跳过。
 
 ### 5. 解释（explain）
 

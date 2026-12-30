@@ -6,18 +6,24 @@
 //!   pre-state invariants/safety (the pre-state must still be a valid
 //!   world — only the violated rule distinguishes the scenario);
 //! - boundary witness per closed comparison (`>=`/`<=`): the equality
-//!   point, solved not guessed.
+//!   point, solved not guessed;
+//! - condition witness per way the condition of `A ==> B` can hold: a model of
+//!   the happy constraints in which that way is the only one, and no other
+//!   clause's condition holds, as far as the requirements allow. A broken
+//!   implementation is only visible there: where another clause asks for the
+//!   same outcome, that clause's code hides the missing case.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use intent_lang_syntax::ast::*;
 use serde::Serialize;
 
-use crate::analysis::{clause_index, Executability};
+use crate::analysis::{clause_index, expr_to_text, Executability};
+use crate::condition::{and, condition_branches, negate};
 use crate::smt::{solve_constraints, SatOutcome};
 use crate::vcgen::{
-    frame_equalities_for, invariant_assumption, invariant_goal, SmtDecl, VcKind,
-    VerificationCondition,
+    frame_equalities_for, invariant_assumption, invariant_goal, mentions_post_state, SmtDecl,
+    VcKind, VerificationCondition,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -26,6 +32,40 @@ pub enum WitnessKind {
     Happy,
     ViolatesRequire,
     Boundary,
+    /// One way the condition of a conditional clause holds.
+    Condition,
+}
+
+/// Whether some state satisfies the requirements with a branch of a
+/// condition holding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    Reachable,
+    /// No state that satisfies every `require` makes the branch hold.
+    Unreachable,
+    /// States make it hold, but the clauses ask for incompatible outcomes in
+    /// all of them.
+    Contradictory,
+    /// Not solved, with the reason.
+    Unknown(String),
+}
+
+/// One way a condition can hold.
+#[derive(Debug, Clone)]
+pub struct ConditionBranch {
+    pub expr: Spanned<Expr>,
+    pub text: String,
+    /// The branches of the same condition (by index) that can be false while
+    /// this one holds. A scenario exercises this branch when it holds and
+    /// they do not.
+    pub apart_from: Vec<usize>,
+    pub reach: Reach,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClauseCondition {
+    pub clause_id: String,
+    pub branches: Vec<ConditionBranch>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -52,6 +92,9 @@ pub struct IntentWitnesses {
     /// Scenarios that could not be solved (unsat constraint combination
     /// is normal for boundaries; unknown means Z3 gave up).
     pub unsolved: Vec<String>,
+    /// The condition of every machine-checkable conditional clause.
+    #[serde(skip)]
+    pub conditions: Vec<ClauseCondition>,
 }
 
 /// The state paths a witness reports: each parameter, or each field of a
@@ -137,26 +180,8 @@ fn tighten_to_equality(e: &Spanned<Expr>) -> Option<Spanned<Expr>> {
     }
 }
 
-fn negate(e: &Spanned<Expr>) -> Spanned<Expr> {
-    Spanned::new(
-        Expr::UnaryOp(
-            UnaryOp::Not,
-            Box::new(Spanned::new(
-                Expr::Paren(Box::new(e.clone())),
-                e.span.clone(),
-            )),
-        ),
-        e.span.clone(),
-    )
-}
-
 /// At most this many violation cases per `require` (plain negation included).
 const MAX_VIOLATION_CASES: usize = 8;
-
-fn and(l: Spanned<Expr>, r: Spanned<Expr>) -> Spanned<Expr> {
-    let span = l.span.clone();
-    Spanned::new(Expr::BinOp(Box::new(l), BinOp::And, Box::new(r)), span)
-}
 
 /// Formulas that each imply `!e`, one per way of falsifying a single atomic
 /// condition while the rest of the expression's structure is held true. A
@@ -276,6 +301,30 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
 
         let mut scenarios = Vec::new();
         let mut unsolved = Vec::new();
+        let mut conditions: Vec<ClauseCondition> = intent
+            .clauses
+            .iter()
+            .zip(&infos)
+            .filter(|(_, info)| info.executability == Executability::Machine)
+            .filter_map(|(cl, info)| {
+                let branches = condition_branches(intent, &cl.node)?
+                    .into_iter()
+                    .map(|expr| ConditionBranch {
+                        text: expr_to_text(&expr),
+                        expr,
+                        apart_from: Vec::new(),
+                        reach: Reach::Unknown(
+                            "no scenario is solved for an intent with quantified clauses"
+                                .to_string(),
+                        ),
+                    })
+                    .collect();
+                Some(ClauseCondition {
+                    clause_id: info.id.clone(),
+                    branches,
+                })
+            })
+            .collect();
 
         // If any require/ensure is quantified, skip witness generation for
         // this intent entirely (manual item per D7).
@@ -284,6 +333,7 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
                 intent: intent.name.clone(),
                 scenarios,
                 unsolved: vec!["quantified clauses — manual acceptance item (D7)".to_string()],
+                conditions,
             });
             continue;
         }
@@ -421,12 +471,139 @@ pub fn program_witnesses(prog: &Program) -> Vec<IntentWitnesses> {
             }
         }
 
+        // ── Condition witnesses: every way a condition can hold ──
+        let mut pre_world: Vec<Spanned<Expr>> = requires.iter().map(|(_, e)| e.clone()).collect();
+        pre_world.extend(invariants.iter().filter_map(invariant_assumption));
+        let mut satisfied = pre_world.clone();
+        satisfied.extend(ensures.iter().cloned());
+        satisfied.extend(invariants.iter().map(invariant_goal));
+        satisfied.extend(frame.iter().cloned());
+        let query = ConditionQuery {
+            solve: &|cs| solve_constraints(&shell, prog, cs),
+            pre_world: &pre_world,
+            satisfied: &satisfied,
+        };
+        for (c, b, model) in solve_conditions(&query, &mut conditions) {
+            let (values, expected) = split_model(model, &paths);
+            if scenarios
+                .iter()
+                .any(|s| s.kind != WitnessKind::ViolatesRequire && s.values == values)
+            {
+                continue;
+            }
+            let id = &conditions[c].clause_id;
+            scenarios.push(ScenarioWitness {
+                label: if b == 0 {
+                    format!("exercises {id}")
+                } else {
+                    format!("exercises {id} case {}", b + 1)
+                },
+                kind: WitnessKind::Condition,
+                clause_ids: vec![id.clone()],
+                expect_reject: false,
+                values,
+                expected,
+            });
+        }
+
         out.push(IntentWitnesses {
             intent: intent.name.clone(),
             scenarios,
             unsolved,
+            conditions,
         });
     }
 
     out
+}
+
+/// (condition, branch, model of a state in which it holds).
+type BranchModel = (usize, usize, Vec<(String, String)>);
+
+struct ConditionQuery<'a> {
+    solve: &'a dyn Fn(&[Spanned<Expr>]) -> SatOutcome,
+    /// Every `require` and pre-state invariant.
+    pre_world: &'a [Spanned<Expr>],
+    /// `pre_world` and everything the operation must achieve.
+    satisfied: &'a [Spanned<Expr>],
+}
+
+/// Solve every branch whose truth the initial state decides, filling in
+/// `apart_from` and `reach`. Returns a model per reachable branch.
+fn solve_conditions(q: &ConditionQuery, conditions: &mut [ClauseCondition]) -> Vec<BranchModel> {
+    let snapshot: Vec<Vec<Spanned<Expr>>> = conditions
+        .iter()
+        .map(|c| c.branches.iter().map(|b| b.expr.clone()).collect())
+        .collect();
+    let mut models = Vec::new();
+    for (c, condition) in conditions.iter_mut().enumerate() {
+        for (b, branch) in condition.branches.iter_mut().enumerate() {
+            if mentions_post_state(&branch.expr) {
+                branch.reach = Reach::Unknown(
+                    "depends on the state after the operation, which the initial state does not decide"
+                        .to_string(),
+                );
+                continue;
+            }
+            // Branches to keep false: this clause's others, then every other
+            // clause's.
+            let own = (0..snapshot[c].len()).filter(|o| *o != b).map(|o| (c, o));
+            let foreign = (0..snapshot.len())
+                .filter(|o| *o != c)
+                .flat_map(|o| (0..snapshot[o].len()).map(move |i| (o, i)));
+            let others: Vec<(usize, usize)> = own
+                .chain(foreign)
+                .filter(|(o, i)| !mentions_post_state(&snapshot[*o][*i]))
+                .collect();
+            let mut held = q.satisfied.to_vec();
+            held.push(branch.expr.clone());
+            let without = |apart: &[(usize, usize)]| {
+                let mut cs = held.clone();
+                cs.extend(apart.iter().map(|(o, i)| negate(&snapshot[*o][*i])));
+                (q.solve)(&cs)
+            };
+            let (apart, model) = match without(&others) {
+                SatOutcome::Sat { model } => (others, model),
+                _ => {
+                    let mut model = match without(&[]) {
+                        SatOutcome::Sat { model } => model,
+                        SatOutcome::Unsat => {
+                            let mut world = q.pre_world.to_vec();
+                            world.push(branch.expr.clone());
+                            branch.reach = match (q.solve)(&world) {
+                                SatOutcome::Sat { .. } => Reach::Contradictory,
+                                SatOutcome::Unsat => Reach::Unreachable,
+                                SatOutcome::Unknown { reason: m }
+                                | SatOutcome::Error { message: m } => Reach::Unknown(m),
+                            };
+                            continue;
+                        }
+                        SatOutcome::Unknown { reason: m } | SatOutcome::Error { message: m } => {
+                            branch.reach = Reach::Unknown(m);
+                            continue;
+                        }
+                    };
+                    let mut apart = Vec::new();
+                    for o in others {
+                        apart.push(o);
+                        match without(&apart) {
+                            SatOutcome::Sat { model: m } => model = m,
+                            _ => {
+                                apart.pop();
+                            }
+                        }
+                    }
+                    (apart, model)
+                }
+            };
+            branch.reach = Reach::Reachable;
+            branch.apart_from = apart
+                .iter()
+                .filter(|(o, _)| *o == c)
+                .map(|(_, i)| *i)
+                .collect();
+            models.push((c, b, model));
+        }
+    }
+    models
 }

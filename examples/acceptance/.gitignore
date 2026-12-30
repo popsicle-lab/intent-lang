@@ -3,3 +3,6 @@
 /go/*_acceptance_test.go
 /rust/tests/
 /rust/target/
+/retention/go/*_acceptance_test.go
+/retention/rust/tests/
+/retention/intent-accept/

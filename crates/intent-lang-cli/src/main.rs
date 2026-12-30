@@ -11,9 +11,14 @@ use colored::Colorize;
 use serde::Serialize;
 
 use intent_lang_core::analysis::{
-    coverage_report, diff as ana_diff, explain as ana_explain, impact as ana_impact,
-    testspec as ana_testspec, Change, Lifecycle, ModificationKind,
+    coverage_report, explain as ana_explain, testspec as ana_testspec, Lifecycle,
 };
+use intent_lang_core::diff::{
+    diff as ana_diff, impact as ana_impact, Change, ChangeKind, ClauseEffect, Comparison,
+    DiffReport, Direction, Version,
+};
+use intent_lang_core::program::{discover, resolve_file, LoadError, Loader, ResolvedFile};
+use intent_lang_core::smt::{SolverLimits, StateValue};
 use intent_lang_core::typeck::check_program;
 use intent_lang_core::DiagLevel;
 use intent_lang_syntax::parse;
@@ -79,8 +84,15 @@ enum Commands {
     Coverage { file: PathBuf },
     /// Emit a test specification (scenarios per intent) — for downstream tools
     Testspec { file: PathBuf },
-    /// Diff two .intent files; classify changes (loosened / tightened / reshaped)
-    Diff { old: PathBuf, new: PathBuf },
+    /// Compare two versions of the requirements: which operations accept
+    /// more or less than before, which promise more or less, which are only
+    /// worded differently. Decided by the solver, with an example each
+    Diff {
+        /// A `.intent` file, or a directory compared as one program
+        old: PathBuf,
+        /// The same kind of path as `old`
+        new: PathBuf,
+    },
     /// Walk diff to identify affected goals and coverage scenarios
     Impact { old: PathBuf, new: PathBuf },
     /// Render a plain-English explanation of an intent / safety / goal
@@ -197,6 +209,13 @@ pub(crate) fn display(p: &std::path::Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
+fn schema_version(kind: &str) -> u32 {
+    match kind {
+        "intent.acceptance_report" | "intent.diff" | "intent.impact" => 2,
+        _ => check::SCHEMA_VERSION,
+    }
+}
+
 static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
 
 /// Serialize an artifact: `kind`, `schema_version` and `tool` first, then
@@ -204,7 +223,7 @@ static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
 pub(crate) fn artifact<T: Serialize>(kind: &str, head: serde_json::Value, body: &T) -> String {
     let mut out = serde_json::Map::new();
     out.insert("kind".into(), kind.into());
-    out.insert("schema_version".into(), check::SCHEMA_VERSION.into());
+    out.insert("schema_version".into(), schema_version(kind).into());
     out.insert("tool".into(), serde_json::to_value(tool_info()).unwrap());
     if let serde_json::Value::Object(h) = head {
         out.extend(h);
@@ -349,21 +368,44 @@ fn read_file(path: &PathBuf) -> String {
 /// Load a file with its imports resolved (the flattened program); exit on
 /// load or resolution errors.
 pub(crate) fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
-    let mut loader = intent_lang_core::program::Loader::new();
-    match intent_lang_core::program::resolve_file(&mut loader, path) {
+    resolve_or_die(&mut Loader::new(), path).program
+}
+
+fn resolve_or_die(loader: &mut Loader, path: &std::path::Path) -> ResolvedFile {
+    match resolve_file(loader, path) {
         Ok(r) => {
             if let Some(d) = r.diagnostics.iter().find(|d| d.level == DiagLevel::Error) {
                 let (line, col) = offset_to_line_col(&r.source, d.span.start);
                 fail(path, &d.code, d.message.clone(), line, col);
             }
-            r.program
+            r
         }
-        Err(intent_lang_core::program::LoadError::Parse { message, span }) => {
+        Err(LoadError::Parse { message, span }) => {
             let source = std::fs::read_to_string(path).unwrap_or_default();
             let (line, col) = offset_to_line_col(&source, span.start);
             fail(path, "PARSE", message, line, col)
         }
-        Err(intent_lang_core::program::LoadError::Io(m)) => fail(path, "E0010", m, 1, 1),
+        Err(LoadError::Io(m)) => fail(path, "E0010", m, 1, 1),
+    }
+}
+
+/// A file with its imports, or every `.intent` file under a directory.
+fn version_or_die(root: &std::path::Path) -> Version {
+    let paths = if root.is_dir() {
+        discover(root).unwrap_or_else(|e| {
+            let message = format!("cannot read {}: {e}", root.display());
+            fail(root, "E0010", message, 1, 1)
+        })
+    } else {
+        vec![root.to_path_buf()]
+    };
+    let mut loader = Loader::new();
+    Version {
+        root: root.to_path_buf(),
+        files: paths
+            .iter()
+            .map(|p| resolve_or_die(&mut loader, p))
+            .collect(),
     }
 }
 
@@ -603,65 +645,208 @@ fn cmd_testspec(path: &PathBuf, fmt: OutputFormat) {
 
 // ── diff ────────────────────────────────────────────────────────
 
+/// Bounds one question to the solver. The resource limit decides, so that a
+/// diff does not depend on how busy the machine is; the timeout is a backstop.
+const DIFF_LIMITS: SolverLimits = SolverLimits {
+    timeout_ms: 10_000,
+    resources: Some(3_000_000),
+};
+
+/// Load both versions; the `mode` / `old` / `new` head of their artifact.
+fn versions_or_die(old: &PathBuf, new: &PathBuf) -> (Version, Version, serde_json::Value) {
+    if old.is_dir() != new.is_dir() && old.exists() && new.exists() {
+        fail(
+            new,
+            "E0010",
+            "compare two files or two directories, not one of each".to_string(),
+            1,
+            1,
+        );
+    }
+    let mode = if old.is_dir() { "program" } else { "file" };
+    (
+        version_or_die(old),
+        version_or_die(new),
+        serde_json::json!({ "mode": mode, "old": display(old), "new": display(new) }),
+    )
+}
+
 fn cmd_diff(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
-    let p_old = parse_or_die(old);
-    let p_new = parse_or_die(new);
-    let report = ana_diff(&p_old, &p_new);
+    let (v_old, v_new, head) = versions_or_die(old, new);
+    let report = ana_diff(&v_old, &v_new, &DIFF_LIMITS);
     match fmt {
-        OutputFormat::Json => {
-            println!(
-                "{}",
-                artifact(
-                    "intent.diff",
-                    serde_json::json!({ "old_file": display(old), "new_file": display(new) }),
-                    &report
-                )
-            );
-        }
+        OutputFormat::Json => println!("{}", artifact("intent.diff", head, &report)),
         OutputFormat::Text => print_diff(&report),
     }
 }
 
-fn print_diff(r: &intent_lang_core::analysis::DiffReport) {
-    println!(
-        "\n  {} {} added · {} removed · {} modified · {} potentially-breaking\n",
-        "Diff:".bold(),
-        r.summary.added,
-        r.summary.removed,
-        r.summary.modified,
-        r.summary.potentially_breaking.to_string().red().bold()
-    );
-    for c in &r.changes {
-        match c {
-            Change::Added { decl_kind, name } => {
-                println!("  {} {} {}", "➕".green(), decl_kind, name.green().bold());
-            }
-            Change::Removed { decl_kind, name } => {
-                println!("  {} {} {}", "➖".red(), decl_kind, name.red().bold());
-            }
-            Change::Modified {
-                decl_kind,
-                name,
-                classification,
-                details,
-            } => {
-                let label = match classification {
-                    ModificationKind::Loosened => "loosened".green().to_string(),
-                    ModificationKind::Tightened => "TIGHTENED".red().bold().to_string(),
-                    ModificationKind::Reshaped => "reshaped".yellow().to_string(),
-                };
-                println!(
-                    "  {} {} {} — {}",
-                    "✎".yellow(),
-                    decl_kind,
-                    name.cyan().bold(),
-                    label
-                );
-                for d in details {
-                    println!("      {d}");
-                }
+/// `b.expired = true, b.deleted = false → true`
+fn example_text(values: &[StateValue]) -> String {
+    if values.is_empty() {
+        return "any state".to_string();
+    }
+    intent_lang_core::smt::Counterexample {
+        values: values.to_vec(),
+    }
+    .to_string()
+}
+
+fn direction_text(c: &Comparison) -> String {
+    let text = c.direction.as_str();
+    match c.direction {
+        Direction::Unchanged => text.dimmed().to_string(),
+        Direction::Equivalent | Direction::Tighter | Direction::Stronger => {
+            text.green().to_string()
+        }
+        Direction::Looser | Direction::Weaker | Direction::Mixed => text.red().bold().to_string(),
+        Direction::Undetermined => text.yellow().bold().to_string(),
+    }
+}
+
+fn print_change(change: &Change) {
+    let (icon, name) = match change.kind {
+        ChangeKind::Added => ("➕".green(), change.name.green().bold()),
+        ChangeKind::Removed => ("➖".red(), change.name.red().bold()),
+        ChangeKind::Modified => ("✎".yellow(), change.name.cyan().bold()),
+    };
+    let flag = if change.potentially_breaking {
+        format!(" {}", "[potentially breaking]".red())
+    } else {
+        String::new()
+    };
+    println!("  {icon} {} {name}{flag}", change.decl_kind.as_str());
+    let Some(c) = &change.comparison else {
+        if change.kind == ChangeKind::Modified {
+            for d in &change.details {
+                println!("      {d}");
             }
         }
+        return;
+    };
+    for (part, cmp, lost, gained) in [
+        (
+            "precondition",
+            &c.precondition,
+            "no longer accepted",
+            "now accepted",
+        ),
+        (
+            "postcondition",
+            &c.postcondition,
+            "no longer allowed",
+            "now allowed",
+        ),
+    ] {
+        println!("      {part}: {}", direction_text(cmp));
+        if let Some(r) = &cmp.reason {
+            println!("        {}", r.message);
+        }
+        for (label, values) in [(lost, &cmp.excluded), (gained, &cmp.admitted)] {
+            if let Some(v) = values {
+                println!("        {label}, e.g. {}", example_text(v));
+            }
+        }
+    }
+    for cl in &c.clauses {
+        let sign = match cl.change {
+            ChangeKind::Removed => "-",
+            _ => "+",
+        };
+        let effect = match cl.effect {
+            ClauseEffect::Implied => " (no effect: implied by the other version)".dimmed(),
+            ClauseEffect::ChangesBehavior | ClauseEffect::Undetermined => "".normal(),
+        };
+        let reject = if cl.else_reject { " else reject" } else { "" };
+        println!(
+            "      {sign} {}: {}{reject}{effect}",
+            cl.clause_kind, cl.text
+        );
+    }
+    for (what, ids) in [
+        ("violating it must now be rejected", &c.reject.added),
+        ("violating it need no longer be rejected", &c.reject.removed),
+    ] {
+        for id in ids {
+            println!("      {id}: {what}");
+        }
+    }
+    for (what, paths) in [
+        ("may now also modify", &c.frame.added),
+        ("may no longer modify", &c.frame.removed),
+    ] {
+        if !paths.is_empty() {
+            println!("      {what}: {}", paths.join(", "));
+        }
+    }
+}
+
+fn print_diff(r: &DiffReport) {
+    let (s, ops) = (&r.summary, &r.summary.operations);
+    println!(
+        "\n  {} {} added · {} removed · {} modified · {} moved · {} potentially breaking",
+        "Diff:".bold(),
+        s.added,
+        s.removed,
+        s.modified,
+        s.moved,
+        s.potentially_breaking.to_string().red().bold()
+    );
+    println!(
+        "  {} modified operation(s): {} only reworded, {} undetermined\n",
+        ops.compared, ops.equivalent, ops.undetermined
+    );
+    for v in &r.assumed_renames {
+        println!(
+            "  {} {}.{} is taken to be the old {}",
+            "note:".yellow(),
+            v.enum_name,
+            v.to,
+            v.from
+        );
+    }
+    let mut shown = std::collections::BTreeSet::new();
+    let print_named = |names: &[String]| {
+        for c in &r.changes {
+            if c.goals.is_some() && names.contains(&c.name) {
+                print_change(c);
+            }
+        }
+    };
+    for g in &r.goals {
+        let group = g
+            .group
+            .as_deref()
+            .map_or(String::new(), |t| format!(" ({t})"));
+        println!("  {} {}{}", "goal".bold(), g.name.bold(), group.dimmed());
+        let (again, first): (Vec<String>, Vec<String>) = g
+            .operations
+            .iter()
+            .cloned()
+            .partition(|o| shown.contains(o));
+        print_named(&first);
+        if !again.is_empty() {
+            println!("  {} {}", "also:".dimmed(), again.join(", "));
+        }
+        shown.extend(first);
+        println!();
+    }
+    if !r.unclaimed_operations.is_empty() {
+        println!("  {}", "no goal".bold());
+        print_named(&r.unclaimed_operations);
+        println!();
+    }
+    for c in r.changes.iter().filter(|c| c.goals.is_none()) {
+        print_change(c);
+    }
+    for m in &r.moved {
+        println!(
+            "  {} {} {}: {} → {}",
+            "moved".dimmed(),
+            m.decl_kind.as_str(),
+            m.name,
+            m.from,
+            m.to
+        );
     }
     println!();
 }
@@ -669,41 +854,29 @@ fn print_diff(r: &intent_lang_core::analysis::DiffReport) {
 // ── impact ──────────────────────────────────────────────────────
 
 fn cmd_impact(old: &PathBuf, new: &PathBuf, fmt: OutputFormat) {
-    let p_old = parse_or_die(old);
-    let p_new = parse_or_die(new);
-    let report = ana_impact(&p_old, &p_new);
+    let (v_old, v_new, head) = versions_or_die(old, new);
+    let report = ana_impact(&v_old, &v_new, &DIFF_LIMITS);
     match fmt {
-        OutputFormat::Json => {
-            println!(
-                "{}",
-                artifact(
-                    "intent.impact",
-                    serde_json::json!({ "old_file": display(old), "new_file": display(new) }),
-                    &report
-                )
-            );
-        }
+        OutputFormat::Json => println!("{}", artifact("intent.impact", head, &report)),
         OutputFormat::Text => {
             print_diff(&report.diff);
+            let names = |xs: &[String]| {
+                if xs.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    xs.join(", ")
+                }
+            };
             println!(
                 "  {} {}",
                 "Affected goals:".bold(),
-                if report.affected_goals.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    report.affected_goals.join(", ")
-                }
+                names(&report.affected_goals)
             );
             println!(
-                "  {} {}",
+                "  {} {}\n",
                 "Affected coverages:".bold(),
-                if report.affected_coverages.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    report.affected_coverages.join(", ")
-                }
+                names(&report.affected_coverages)
             );
-            println!();
         }
     }
 }

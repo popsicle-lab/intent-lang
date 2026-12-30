@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking: `intent.acceptance_report`, `intent.diff` and `intent.impact` are at `schema_version` 2.
+Acceptance runs can fail that passed before: a clause whose condition never held is `unexercised`
+instead of `passed`, and the added scenarios find defects the old ones could not.
+
+### Added
+
+- **Scenarios for conditional clauses.** `A ==> B` is true whenever `A` is false, so a test checks it
+  only where `A` holds. `accept gen` now solves one scenario per way `A` can hold (each side of every
+  `||`), keeping the other ways and the other clauses' conditions false where the requirements
+  allow it: an implementation that ignores a condition is only visible there. States an example or
+  another scenario already covers are not repeated.
+- Clause status `unexercised`: every scenario passed but the condition held in none. Fails the strict
+  gate, `pass-with-pending` under lenient. The reason says whether an example is missing or the
+  requirements make the condition impossible or contradictory.
+- `exercised` per clause and source, `clauses[].condition.branches[]`, `summary.unexercised` and
+  `summary.conditions` in `intent.acceptance_report`; `conditions[]` in `intent.acceptance_manifest`.
+- `intent diff` and `intent impact` accept two directories and compare them as programs: a declaration
+  counts once however many files import it, and an operation moved to another file is `moved`.
+- `intent diff` groups changed operations by goal with its `@capability` / `@guardrail`, and reports
+  changes to `else reject` and to the `modifies` frame.
+- `examples/acceptance/retention`: conditional rules with one example, implemented in Python, Go and
+  Rust.
+
+### Changed
+
+- **`intent diff` decides the direction of a change with the solver**, separately for the
+  precondition (`tighter`, `looser`) and the postcondition (`stronger`, `weaker`), or `mixed`,
+  `equivalent`, `undetermined` with the reason. Each direction and each clause comes with an example.
+  This replaces `classification`, which compared clause texts and called most changes `reshaped`.
+- `summary.potentially_breaking` counts what was removed, loosened, promises less or cannot be
+  determined; it no longer counts every modification.
+- `intent impact` leaves out goals whose operations were only reworded.
+- `old_file` / `new_file` are `old` / `new` in `intent.diff` and `intent.impact`.
+
+### Fixed
+
+- Acceptance tests check an `invariant` written without primes against the state after the operation.
+  They read the initial state, which the test itself had chosen, so the check could not fail.
+- A goal's `realized_by` changes are labelled `realized_by`, not `invariant`.
+- The same program always yields the same solver query, whatever order its struct fields hash in.
+
 ## [0.5.0] - 2026-12-08
 
 Breaking: SMT constants are named by their quoted path (`|o.pay|`, `|o.pay'|`) instead of

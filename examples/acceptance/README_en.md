@@ -67,6 +67,24 @@ and the expected balances in both examples. Later assertions in the same tests
 never execute, so `credit`, `no_overdraft`, and `frame` are `blocked`, not
 `passed`. Use the Go or Rust `--binding` above to reproduce the same verdicts.
 
+## Rules with a condition
+
+A rule `A ==> B` is true whenever `A` is false, so a test checks it only where
+`A` holds. [retention/](retention/) has three such rules and a single example,
+again with Python, Go, and Rust implementations and bindings:
+
+```sh
+cd retention
+intent accept run retention.intent
+RETENTION_DEMO_BUGGY=1 intent accept run retention.intent
+```
+
+The generator makes one scenario for each way a condition can hold (each side
+of an `||`). The defect deletes pinned and failed backups too, so
+`Reclaim/kept` and `Reclaim/failed_kept` fail. A rule whose condition held in
+no scenario is `unexercised` and fails the strict gate: add an `example` in
+which it holds, or fix the requirement if the report says it never can.
+
 ## Run all three together
 
 With all three toolchains installed, repeat `--binding` to combine results in a

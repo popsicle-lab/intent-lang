@@ -13,6 +13,7 @@ import json, os, subprocess, sys, tempfile
 INTENT = sys.argv[1] if len(sys.argv) > 1 else "target/release/intent"
 F = "crates/intent-lang-cli/tests/fixtures/protocol"
 ACC = "examples/acceptance/transfer.intent"
+CONDITIONAL = "examples/acceptance/retention/retention.intent"
 
 # kind -> argv (after `intent --format json`); must match tests/protocol.rs
 COMMANDS = {
@@ -20,8 +21,8 @@ COMMANDS = {
     "intent.symbols": ["symbols", f"{F}/program"],
     "intent.coverage_report": ["coverage", "examples/requirements/access-control.intent"],
     "intent.testspec": ["testspec", ACC],
-    "intent.diff": ["diff", f"{F}/diff-old.intent", f"{F}/diff-new.intent"],
-    "intent.impact": ["impact", f"{F}/diff-old.intent", f"{F}/diff-new.intent"],
+    "intent.diff": ["diff", f"{F}/diff-old", f"{F}/diff-new"],
+    "intent.impact": ["impact", f"{F}/diff-old", f"{F}/diff-new"],
     "intent.explanation": ["explain", "examples/requirements/billing.intent", "Transfer"],
     "intent.trace_report": ["trace", "examples/plc4x/plc4x.intent"],
     "intent.error": ["testspec", f"{F}/broken.intent"],
@@ -66,9 +67,9 @@ def run(argv):
 def main():
     out = {k: run(a) for k, a in COMMANDS.items()}
     with tempfile.TemporaryDirectory() as d:
-        subprocess.run([INTENT, "accept", "gen", ACC, "--out", d], capture_output=True, check=True)
+        subprocess.run([INTENT, "accept", "gen", CONDITIONAL, "--out", d], capture_output=True, check=True)
         out["intent.acceptance_manifest"] = json.load(open(os.path.join(d, "python", "acceptance_manifest.json")))
-        out["intent.acceptance_report"] = run(["accept", "run", ACC, "--out", d, "--coverage", f"{F}/coverage.json"])
+        out["intent.acceptance_report"] = run(["accept", "run", CONDITIONAL, "--out", d, "--coverage", f"{F}/coverage.json"])
     print(json.dumps({k: trim(v) for k, v in out.items()}, ensure_ascii=False, indent=2))
 
 

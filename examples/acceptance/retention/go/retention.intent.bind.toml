@@ -1,0 +1,25 @@
+# go-test binding of ../retention.intent to retention.go.
+
+[meta]
+intent_file = "../retention.intent"
+adapter = "go-test"
+target = "."
+name = "go"
+
+[types.Backup]
+construct = "&Backup{Expired: {expired}, Pinned: {pinned}, Failed: {failed}, Deleted: {deleted}}"
+
+[state."Backup.expired"]
+read = "{self}.Expired"
+
+[state."Backup.pinned"]
+read = "{self}.Pinned"
+
+[state."Backup.failed"]
+read = "{self}.Failed"
+
+[state."Backup.deleted"]
+read = "{self}.Deleted"
+
+[ops.Reclaim]
+call = "Reclaim({b})"
