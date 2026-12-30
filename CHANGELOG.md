@@ -29,6 +29,10 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   capabilities in presentation order, exported as `product` by `intent symbols`. Optional, at most one
   per program. `product`, `summary` and `capability` are not reserved words. Checks: `E0016`,
   `W0015`, `S0011`–`S0013`.
+- `lifecycles[]` in `intent symbols`: a state machine per `@lifecycle` field of a type, with states,
+  start and end, and transitions with their operation, condition, clause IDs and location. What the
+  clauses do not tell is null with the reason.
+- `@lifecycle(initial: A, terminal: B)` states where a life starts and ends.
 - `intent.symbols`: `line` for every declaration and clause, `clauses[].written` (source text), goal
   `id`, `group`, `rationale`, `measure` and `realizers[]` (what each `realized_by` name refers to),
   `theorems[]`, and the values of examples.
@@ -54,6 +58,12 @@ instead of `passed`, and the added scenarios find defects the old ones could not
 
 ### Fixed
 
+- Two enums of one program may share a variant name. Any use of it was an undefined variable
+  (`E0003`), in one file or across imports, and bindings would have received the internal
+  `Enum__Variant` name.
+- Lifecycle checks work per field of a type. Two types sharing an enum were one state machine, so a
+  state reached by one counted as reached by the other.
+- Sources written as `x != A` or `!(…)` are read as the states they leave, not as no source.
 - Acceptance tests check an `invariant` written without primes against the state after the operation.
   They read the initial state, which the test itself had chosen, so the check could not fail.
 - A goal's `realized_by` changes are labelled `realized_by`, not `invariant`.

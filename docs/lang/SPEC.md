@@ -403,27 +403,48 @@ enum RegistrationPhase { Entry, SiteResolved, Registered }
 enum SnQueryPhase { Idle, Querying, Answered }
 ```
 
-- **可标多个**：每个声明的枚举独立推导一张状态机、独立跑一遍可达性，
-  各自出一张图（`--all` 会额外导出 `statemachine-<enum>.mmd`）；
+- **可标多个**：每个声明的枚举独立检查；
 - **不声明就完全不检查**，且不报警。这是刻意的：转账、排序这类域本来就没有
   生命周期，"猜一个主导枚举"会把 `Priority` 这样的普通枚举当生命周期分析，
-  产出凭空捏造的"状态不可达"。宁可漏报，不可假阳性；
-- 可视化仍保留旧的启发式（猜主导枚举）以便老文件照样出图——**门槛**要求显式声明，
-  **画图**不要求。
+  产出凭空捏造的"状态不可达"。宁可漏报，不可假阳性。
 
-状态机由子句结构推导：`require x == Variant` 是源态，`ensure x' == Variant`
-是次态；只有次态没有源态的 intent 构成 **creation 边**（`[*] --> 初始态`）。
+一台状态机是**一个类型的一个字段**（`Ticket.status`），不是一个枚举：两个类型共用
+一个枚举时是两台，各算各的。多台时诊断里写成 `Status (Ticket.status)`。
+
+转移由子句推导，`intent symbols` 的 `lifecycles[]` 导出全部推导结果：
+
+| 子句 | 推导 |
+|---|---|
+| `require x == A`、`x == A \|\| x == B`、`x != C`、`!(…)` | 源态的集合 |
+| `ensure x' == B`、`x' == B \|\| x' == C`、`x' == if c then B else C` | 目标态 |
+| `ensure (x == A && c) ==> x' == B` | 只从 A 出发，条件 `c` 记在这条边上 |
+| 没有任何 `require` 提到 `x` | **entry 边**：操作创建了实体，或在任何状态下都适用，子句分不出是哪种 |
+| `require x == A \|\| 别的条件`、`ensure x' == y.status`、`modifies x` 而没有 `ensure` 说改成什么 | 标为推不出并写明原因，不补成无条件的边 |
+
+生命的起点与终点默认也是推导的：entry 边的目标是起点，没有出边的状态是终点。
+创建发生在这些文件之外、或确实有多个起点时，写在注解里：
+
+```intent
+@lifecycle(initial: Packed, terminal: Delivered, terminal: Lost)
+enum ParcelState { Packed, Moving, Delivered, Lost }
+```
+
+参数只能是 `initial`、`terminal`，值是这个枚举自己的变体，可以重复（否则 `W0014`）。
+
+没有起点依据时不判断可达性；有推不出的转移时，依赖它的结论（不可达、到不了终态、
+没有终态）标为未知，不当作缺陷。图上可达只说明子句允许这样走，不说明沿途的条件能
+同时满足，也不说明运行中的系统不会越出这张图。
 
 | 码 | 含义 | 默认严重度 |
 |----|------|-----------|
 | `S0001` | intent/safety 未被任何 goal 的 `realized_by` 认领 | warning |
 | `S0002` | intent 没有 `example` 块（`@asis` intent 豁免，见下） | warning |
-| `S0003` | `@lifecycle` 枚举没有 creation 边，或没有驱动任何迁移 | warning |
+| `S0003` | `@lifecycle` 枚举没有起点依据（没有 creation 边，也没有声明 `initial`），或没有驱动任何迁移 | warning |
 | `S0004` | 存在 creation 边的前提下，某状态从 creation 不可达 | **error** |
 | `S0005` | 没有终态（所有状态都有出边） | warning |
 | `S0006` | 某些状态到不了任何终态（陷阱环） | warning |
 | `S0007` | 一个 intent 无条件断言多个互斥次态（结构级 V0020） | **error** |
-| `S0008` | 一条声明的生命周期有多于一个入口（多条 creation 边） | warning |
+| `S0008` | 一条声明的生命周期有多于一个入口（多条 creation 边，且没有全部声明为 `initial`） | warning |
 | `S0010` | intent 的参数与 safety 参数同类型，名字却和 safety 里这个类型的参数都不同（见 §4） | warning |
 
 `intent check --strict` 把上表的 warning 全部升为 error。只有 S0004 与 S0007
@@ -617,6 +638,7 @@ module_name    ::= IDENT
 
 **枚举变体**是裸标识符。导入后若两个枚举有同名变体：
 
+- 同一个文件里的两个枚举有同名变体时也一样，变体名不需要加前缀来避免冲突；
 - 放在 `==` / `!=` 另一侧有类型的值旁边（`p.status == Active`）、写在 `example` 的路径上、作为函数实参时，按那一侧的类型解析；
 - 没有上下文能决定时报 `E0013`，写成 `别名.Active` 或 `枚举名.Active` 消歧。
 

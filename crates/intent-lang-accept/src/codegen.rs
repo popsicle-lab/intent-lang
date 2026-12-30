@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use intent_lang_core::analysis::{
     clause_index, intent_lifecycle, ClauseInfo, Executability, Lifecycle,
 };
+use intent_lang_core::program::declared_variant;
 use intent_lang_core::vcgen::{intent_frame, invariant_goal};
 use intent_lang_core::witness::{program_witnesses, Reach, ScenarioWitness, WitnessKind};
 use intent_lang_syntax::ast::*;
@@ -403,14 +404,21 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn enum_lit(&self, variant: &str) -> Lit {
-        let ty = match self.variant_owner.get(variant).map(Vec::as_slice) {
-            Some([only]) => Some(only.to_string()),
-            _ => None,
-        };
+    /// Bindings name variants as the requirements declare them.
+    fn variant(&self, enum_name: &str, variant: &str) -> Lit {
         Lit::Enum {
-            ty,
-            variant: variant.to_string(),
+            ty: Some(enum_name.to_string()),
+            variant: declared_variant(enum_name, variant).to_string(),
+        }
+    }
+
+    fn enum_lit(&self, variant: &str) -> Lit {
+        match self.variant_owner.get(variant).map(Vec::as_slice) {
+            Some([only]) => self.variant(only, variant),
+            _ => Lit::Enum {
+                ty: None,
+                variant: variant.to_string(),
+            },
         }
     }
 
@@ -428,10 +436,7 @@ impl<'a> Model<'a> {
             ValueTy::Bool => Lit::Bool(false),
             ValueTy::Str => Lit::Str("x".to_string()),
             ValueTy::Enum(e) => match self.enums.get(e.as_str()).and_then(|vs| vs.first()) {
-                Some(v) => Lit::Enum {
-                    ty: Some(e.clone()),
-                    variant: v.clone(),
-                },
+                Some(v) => self.variant(e, v),
                 None => Lit::Absent(e.clone()),
             },
             ValueTy::Other(t) => Lit::Absent(t.clone()),
@@ -460,10 +465,7 @@ impl<'a> Model<'a> {
                 .ok_or_else(bad),
             ValueTy::Enum(e) => {
                 let variant = t.rsplit('.').next().unwrap_or(t);
-                Ok(Lit::Enum {
-                    ty: Some(e.clone()),
-                    variant: variant.to_string(),
-                })
+                Ok(self.variant(e, variant))
             }
             ValueTy::Other(_) => Err(bad()),
         }
@@ -481,10 +483,7 @@ impl<'a> Model<'a> {
             (Expr::BoolLit(b), ValueTy::Bool) => Some(Lit::Bool(*b)),
             (Expr::StringLit(s), ValueTy::Str) => Some(Lit::Str(s.clone())),
             (Expr::Ident(v), ValueTy::Enum(en)) | (Expr::FieldAccess(_, v), ValueTy::Enum(en)) => {
-                Some(Lit::Enum {
-                    ty: Some(en.clone()),
-                    variant: v.clone(),
-                })
+                Some(self.variant(en, v))
             }
             _ => None,
         };

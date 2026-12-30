@@ -1,0 +1,33 @@
+// 工单：创建、多来源、带条件、自环；归档时从哪些状态出发说不清。
+@lifecycle
+enum Status { Pending, Active, Closed, Archived }
+
+type Ticket { status: Status  refunded: Bool  stale: Bool  notes: Int }
+
+@tobe
+intent Submit(t: Ticket) {
+  ensure pending: t.status' == Pending
+}
+
+intent Assign(t: Ticket) {
+  require waiting: t.status == Pending else reject
+  ensure active: t.status' == Active
+}
+
+intent Close(t: Ticket) {
+  require open: t.status == Pending || t.status == Active else reject
+  require settled: t.refunded else reject
+  ensure closed: t.status' == Closed
+}
+
+intent CustomerReply(t: Ticket) {
+  require shown: t.status == Active || t.status == Closed
+  ensure reopened: t.status == Closed ==> t.status' == Active
+  ensure stays: t.status == Active ==> t.status' == Active
+  ensure noted: t.notes' == t.notes + 1
+}
+
+intent Archive(t: Ticket) {
+  require old: t.status == Closed || t.stale
+  ensure archived: t.status' == Archived
+}

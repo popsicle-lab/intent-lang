@@ -1,0 +1,115 @@
+{
+  "kind": "intent.symbols",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "2097db9"
+  },
+  "mode": "program",
+  "root": "docs/protocol/samples/symbols/ungrouped",
+  "product": null,
+  "lifecycles": [],
+  "files": [
+    {
+      "file": "docs/protocol/samples/symbols/ungrouped/billing.intent",
+      "imports": [],
+      "types": [
+        {
+          "name": "Account",
+          "line": 1,
+          "annotations": [],
+          "concept": null,
+          "fields": [
+            {
+              "type": "Int",
+              "declared_in": null,
+              "name": "balance"
+            }
+          ]
+        }
+      ],
+      "enums": [],
+      "functions": [],
+      "intents": [
+        {
+          "name": "Charge",
+          "line": 5,
+          "lifecycle": "current",
+          "annotations": [],
+          "params": [
+            {
+              "type": "Account",
+              "declared_in": {
+                "file": "docs/protocol/samples/symbols/ungrouped/billing.intent",
+                "name": "Account"
+              },
+              "name": "a"
+            },
+            {
+              "type": "Int",
+              "declared_in": null,
+              "name": "amount"
+            }
+          ],
+          "modifies": null,
+          "clauses": [
+            {
+              "id": "Charge/funds",
+              "line": 6,
+              "kind": "require",
+              "label": "funds",
+              "else_reject": true,
+              "executability": "machine",
+              "text": "((amount > 0) && (a.balance >= amount))",
+              "written": "amount > 0 && a.balance >= amount"
+            },
+            {
+              "id": "Charge/ensure[0]",
+              "line": 7,
+              "kind": "ensure",
+              "label": null,
+              "else_reject": false,
+              "executability": "machine",
+              "text": "(a.balance' == (a.balance - amount))",
+              "written": "a.balance' == a.balance - amount"
+            }
+          ],
+          "examples": 0
+        }
+      ],
+      "safeties": [],
+      "theorems": [],
+      "goals": [
+        {
+          "id": null,
+          "name": "余额不为负",
+          "line": 3,
+          "annotations": [],
+          "kind": null,
+          "group": null,
+          "rationale": null,
+          "measure": null,
+          "stakeholder": [],
+          "realized_by": [
+            "Charge"
+          ],
+          "realizers": [
+            {
+              "name": "Charge",
+              "kind": "intent",
+              "declared_in": [
+                {
+                  "file": "docs/protocol/samples/symbols/ungrouped/billing.intent",
+                  "line": 5
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "examples": [],
+      "errors": []
+    }
+  ]
+}

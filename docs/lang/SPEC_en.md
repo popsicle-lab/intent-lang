@@ -422,18 +422,40 @@ enum RegistrationPhase { Entry, SiteResolved, Registered }
 enum SnQueryPhase { Idle, Querying, Answered }
 ```
 
-- A file can declare multiple lifecycles. The checker constructs a state machine
-  and computes reachability independently for each. The visualizer's `--all`
-  option also exports a `statemachine-<enum>.mmd` for each lifecycle.
+- A program can declare several lifecycles; each is checked on its own.
 - An unmarked enum triggers neither a check nor a warning. Domains such as
   transfers and sorting may have no lifecycle. Guessing that an enum such as
   `Priority` is a lifecycle would produce spurious unreachable states.
-- The visualizer can infer a likely enum for drawing a diagram. The checker
-  requires an explicit annotation.
 
-The checker reads `require x == Variant` as a source state and
-`ensure x' == Variant` as a destination. An intent with a destination but no
-source creates an **entry edge** from `[*]` to the initial state.
+A state machine is **one field of one type** (`Ticket.status`), not one enum. Two
+types sharing an enum have two machines; diagnostics then read
+`Status (Ticket.status)`.
+
+Transitions are derived from the clauses and exported as `lifecycles[]` by
+`intent symbols`:
+
+| Clause | Derived |
+|---|---|
+| `require x == A`, `x == A \|\| x == B`, `x != C`, `!(...)` | The set of source states |
+| `ensure x' == B`, `x' == B \|\| x' == C`, `x' == if c then B else C` | Destinations |
+| `ensure (x == A && c) ==> x' == B` | A move from A only, with condition `c` |
+| No `require` mentions `x` | An **entry edge**: the operation creates the entity or applies in every state; the clauses do not tell which |
+| `require x == A \|\| other`, `ensure x' == y.status`, or `modifies x` with no `ensure` for it | Undetermined, with the reason; never an unconditional edge |
+
+By default, targets of entry edges are where a life starts and states nothing
+leaves are where it ends. If creation happens elsewhere, or there really are
+several starts, say so:
+
+```intent
+@lifecycle(initial: Packed, terminal: Delivered, terminal: Lost)
+enum ParcelState { Packed, Moving, Delivered, Lost }
+```
+
+Only `initial` and `terminal` are accepted, naming variants of this enum
+(otherwise `W0014`). Without a known start, reachability is not decided. Where a
+transition is undetermined, conclusions that depend on it are unknown rather than
+defects. Reachable means the clauses allow the path, not that its conditions can
+hold together or that a running system stays within the graph.
 
 | Code | Meaning | Default severity |
 | --- | --- | --- |

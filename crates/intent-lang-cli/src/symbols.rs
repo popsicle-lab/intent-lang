@@ -350,6 +350,7 @@ pub struct Symbols {
     /// Null without a `product` declaration, and with more than one (then
     /// `intent check` reports `E0016`).
     pub product: Value,
+    pub lifecycles: Vec<intent_lang_core::lifecycle::Machine>,
     pub files: Vec<FileSymbols>,
 }
 
@@ -396,6 +397,7 @@ pub fn collect(path: &Path) -> Result<Symbols, String> {
     Ok(Symbols {
         program,
         product: product_json(&resolved),
+        lifecycles: intent_lang_core::lifecycle::machines(&resolved),
         files: resolved.iter().map(|r| file_symbols(r, &all)).collect(),
     })
 }

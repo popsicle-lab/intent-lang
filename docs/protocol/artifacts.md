@@ -47,7 +47,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "dd0c891"
+    "commit": "2097db9"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -123,11 +123,25 @@
     }
   ],
   "program": {
-    "diagnostics": [],
+    "diagnostics": [
+      {
+        "level": "warning",
+        "code": "S0001",
+        "message": "intent `RelabelProduct` is not claimed by any goal",
+        "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/release.intent",
+        "line": 22,
+        "col": 1,
+        "notes": [
+          "no `goal` in the program lists it in `realized_by` — either a goal forgot its realizer, or this rule exists without a stated purpose"
+        ]
+      }
+    ],
     "structure": {
       "files": 4,
       "goals": 1,
-      "unclaimed_intents": [],
+      "unclaimed_intents": [
+        "RelabelProduct"
+      ],
       "unclaimed_safeties": [],
       "goals_without_realizer": [],
       "unknown_realizers": [],
@@ -150,7 +164,7 @@
   },
   "summary": {
     "files": 4,
-    "verified": 7,
+    "verified": 8,
     "failed": 0,
     "unknown": 0,
     "error": 0,
@@ -158,7 +172,7 @@
     "skipped": 0,
     "asis_skipped": 0,
     "errors": 0,
-    "warnings": 2
+    "warnings": 4
   },
   "ok": true
 }
@@ -200,7 +214,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "dd0c891"
+    "commit": "2097db9"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -218,6 +232,61 @@
       }
     ]
   },
+  "lifecycles": [
+    {
+      "id": "Product.status",
+      "entity": {
+        "name": "Product",
+        "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent"
+      },
+      "field": "status",
+      "enum": {
+        "name": "ProductStatus",
+        "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent"
+      },
+      "states": [
+        {
+          "name": "Draft",
+          "initial": true,
+          "terminal": false,
+          "reachable": true
+        }
+      ],
+      "initial": {
+        "states": [
+          "Draft"
+        ],
+        "basis": "derived"
+      },
+      "terminal": {
+        "states": [
+          "Retired"
+        ],
+        "basis": "derived"
+      },
+      "transitions": [
+        {
+          "kind": "entry",
+          "from": null,
+          "to": "Draft",
+          "operation": "CreateProduct",
+          "lifecycle": "current",
+          "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/product.intent",
+          "line": 3,
+          "path": "p.status",
+          "condition": null,
+          "clauses": {
+            "source": [],
+            "target": [
+              "CreateProduct/created"
+            ],
+            "guards": []
+          },
+          "reason": "no require names a source state: the operation creates the entity, or applies in every state"
+        }
+      ]
+    }
+  ],
   "files": [
     {
       "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
@@ -473,6 +542,21 @@
 ```
 
 `product` 是整个程序的 `product` 声明：`name`、`summary`、`file`、`line`、`annotations`，以及按声明顺序排列的 `capabilities[]`（`name`、`description`、`line`；没写的说明与摘要为 `null`）。没有声明时为 `null`；声明了多个时也为 `null`（`intent check` 报 `E0016`），不替作者挑一个。能力的展示顺序以它为准，goal 通过 `group` 归到能力。
+
+`lifecycles[]` 是状态机，每个类型的每个 `@lifecycle` 字段一台；没有 `@lifecycle` 时为空，不猜。它是从子句推导的数据，不含坐标与颜色。
+
+| 字段 | 说明 |
+|---|---|
+| `id` | `类型.字段`，如 `Ticket.status`。程序里有两个同名类型时前面加声明它的文件：`a.intent#Ticket.status` |
+| `entity`、`enum` | 类型与枚举：`name` 和声明它的 `file` |
+| `states[]` | 全部状态，按声明顺序。`initial`、`terminal`、`reachable` 为 `null` 表示需求里没有依据，不是“否”。`reachable` 是图上的可达：不说明沿途条件能同时满足 |
+| `initial`、`terminal` | 起点与终点的状态，`basis` 是依据：`declared`（写在 `@lifecycle(initial: …, terminal: …)` 里）\| `derived`（没有要求源态的操作设置的状态 / 没有操作离开的状态）\| `none`（没有依据） |
+| `transitions[]` | 每条边一项。`operation`、`file`、`line` 是触发它的 intent，`path` 是参数里的字段；`condition` 是这条边在源态之外的附加条件（`ensure` 写成 `… ==> …` 时），没有为 `null` |
+| `transitions[].kind` | `move` \| `stay`（自环）\| `entry`（没有 `require` 提到状态：创建实体，或任何状态下都适用，`from` 为 `null`）\| `undetermined`（推不出，`from` 或 `to` 为 `null`） |
+| `transitions[].reason` | `from` 或 `to` 为 `null` 的原因 |
+| `transitions[].clauses` | 子句 ID：`source`（说明源态的 `require`）、`target`（说明目标态的 `ensure`）、`guards`（同一操作的其它 `require`，也必须成立）。原文与位置在 `files[].intents[].clauses[]` |
+
+给单个文件时只有这个文件里的操作，被导入的枚举的状态机可能不全。
 
 | 字段 | 说明 |
 |---|---|

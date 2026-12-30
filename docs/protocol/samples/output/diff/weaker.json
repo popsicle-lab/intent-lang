@@ -4,7 +4,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "dd0c891"
+    "commit": "2097db9"
   },
   "mode": "program",
   "old": "docs/protocol/samples/diff/weaker/old",
