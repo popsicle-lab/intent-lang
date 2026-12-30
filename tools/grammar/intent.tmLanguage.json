@@ -42,7 +42,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(intent|safety|theorem|axiom|function|type|enum|goal|coverage|import)\\s+([A-Za-z_][A-Za-z0-9_]*|\"[^\"]*\")",
+          "match": "\\b(intent|safety|theorem|axiom|function|type|enum|goal|coverage|product|import)\\s+([A-Za-z_][A-Za-z0-9_]*|\"[^\"]*\")",
           "captures": {
             "1": { "name": "keyword.declaration.intent" },
             "2": { "name": "entity.name.type.intent" }
@@ -59,6 +59,10 @@
         {
           "name": "keyword.other.intent",
           "match": "\\b(rationale|stakeholder|measure|realized_by|dimensions)\\b"
+        },
+        {
+          "match": "\\b(summary|capability)(?=\\s*(:\\s*)?\")",
+          "captures": { "1": { "name": "keyword.other.intent" } }
         },
         {
           "name": "constant.language.intent",

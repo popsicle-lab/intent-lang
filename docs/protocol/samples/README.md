@@ -25,7 +25,7 @@
 | `diff/undetermined` | 0 | 前提换了字段，比较不了：`undetermined`，`reason.code` 为 `fields-changed`；结果没变，仍能判断 |
 | `diff/renamed` | 0 | 枚举值改名是推测，列在 `assumed_renames`；目标改了名字，靠 `@id` 认出是同一个 |
 | `impact/reworded` | 0 | 操作只换了写法，`affected_goals` 为空；`diff` 里仍列出改动 |
-| `symbols/grouped` | 0 | 目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `""` |
+| `symbols/grouped` | 0 | 有 `product` 声明，能力按声明顺序；目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `""` |
 | `symbols/ungrouped` | 0 | 没有任何注解也合法：`kind`、`group`、`id` 都是 `null` |
 | `symbols/cross-file` | 0 | 目标与操作在不同文件：`realizers[].declared_in` 指到声明处，`Archive` 没有声明所以为空。被两个文件导入的类型只在声明它的文件里列一次 |
 

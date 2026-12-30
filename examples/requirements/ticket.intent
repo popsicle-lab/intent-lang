@@ -10,6 +10,13 @@
 //   $ intent testspec  ticket.intent
 // ============================================================
 
+product "售后工单" {
+  summary: "客户在 App 里自己提交售后问题，客服按时处理并留下依据"
+  capability "自助售后闭环": "客户自己建单、补充信息、跟踪进度"
+  capability "高效流转协作": "客服接手、转派、升级，按时响应"
+  capability "结案与满意度": "结案要有依据，客户可以评价"
+}
+
 // ----- 1. 枚举 -----
 
 enum TicketType { Logistics, Return, RefundOnly, Quality, PreSale }

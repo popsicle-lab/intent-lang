@@ -293,6 +293,47 @@ a warning by default and an error under `--strict` in directory mode (Section 8.
 `intent impact` follows `realized_by` links back to the goals affected by a
 change. Goals identify the stakeholders. See the [artifact protocol](../protocol/artifacts.md).
 
+## 6.5.1 Product declaration
+
+`product` says what the whole program is about, which capabilities it has, and
+the order to present them in. It is optional; a program has at most one.
+
+```intent
+product "Support tickets" {
+  summary: "Customers file issues themselves; agents handle them on time"
+  capability "Self-service": "From filing a ticket to closing it"
+  capability "Hand-over": "Taking, reassigning, and escalating tickets"
+}
+```
+
+```ebnf
+product_decl ::= annotation* "product" STRING "{" product_item* "}"
+product_item ::= "summary" ":" STRING
+               | "capability" STRING (":" STRING)?
+```
+
+- A goal joins a capability with `@capability("name")` or `@guardrail("name")`
+  (Section 6.7.1). Capabilities keep their declared order.
+- `product`, `summary`, and `capability` have a meaning only here. They are not
+  reserved: a field `product: Product` or a label `require product: ...` works.
+- The declaration is metadata. It never reaches the solver, does not change any
+  verdict, and is not imported with a file.
+- Without a `product`, or with one that lists no capability, only duplicate
+  declarations are checked. Grouping goals is optional.
+
+| Code | Meaning | Severity |
+|---|---|---|
+| `E0016` | A second `product` in the program, or a capability declared twice. | Error |
+| `W0015` | A goal names an undeclared capability. Notes give the closest name and all declared ones. | Warning; error with `--strict` |
+| `S0011` | No goal belongs to a declared capability. | Warning, also with `--strict` |
+| `S0012` | A capability has guardrails but no goal it provides. | Info |
+| `S0013` | A goal belongs to no capability. | Info |
+
+The last three report something missing, so they apply only when checking a
+directory: a single file cannot tell what other files contain.
+
+---
+
 ## 6.6 Coverage dimensions (Coverage, RFC A3)
 
 A `coverage` block declares a Cartesian product of dimensions that the rules

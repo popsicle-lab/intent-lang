@@ -206,6 +206,12 @@ impl<'src> Parser<'src> {
                 let span = start_span.merge(&self.prev_span());
                 Ok(Spanned::new(Declaration::Example(decl), span))
             }
+            Some(Token::Ident(word)) if word == "product" => {
+                let mut decl = self.parse_product_decl()?;
+                decl.annotations = annotations;
+                let span = start_span.merge(&self.prev_span());
+                Ok(Spanned::new(Declaration::Product(decl), span))
+            }
             _ => Err(self.error(format!("expected declaration, found {}", self.found()))),
         }
     }
@@ -618,6 +624,58 @@ impl<'src> Parser<'src> {
             }
             _ => Err(self.error(format!("expected string literal, found {}", self.found()))),
         }
+    }
+
+    // ── Product ──────────────────────────────────────────
+
+    /// `product "name" { summary: "…" capability "name": "…" … }`. The words
+    /// are identifiers with a meaning only here, like `given` / `expect`.
+    fn parse_product_decl(&mut self) -> Result<ProductDecl, ParseError> {
+        self.advance();
+        let name = self.expect_string_lit()?;
+        self.expect(&Token::LBrace)?;
+        let mut summary = None;
+        let mut capabilities = Vec::new();
+        while !self.at(&Token::RBrace) {
+            let start = self.peek_span();
+            match self.peek() {
+                Some(Token::Ident(w)) if w == "summary" => {
+                    if summary.is_some() {
+                        return Err(self.error("duplicate `summary` in product".to_string()));
+                    }
+                    self.advance();
+                    self.expect(&Token::Colon)?;
+                    summary = Some(self.expect_string_lit()?);
+                }
+                Some(Token::Ident(w)) if w == "capability" => {
+                    self.advance();
+                    let name = self.expect_string_lit()?;
+                    let description = if self.eat(&Token::Colon) {
+                        Some(self.expect_string_lit()?)
+                    } else {
+                        None
+                    };
+                    capabilities.push(Spanned::new(
+                        CapabilityDecl { name, description },
+                        start.merge(&self.prev_span()),
+                    ));
+                }
+                _ => {
+                    return Err(self.error(format!(
+                        "expected summary/capability, found {}",
+                        self.found()
+                    )));
+                }
+            }
+            self.eat(&Token::Comma);
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(ProductDecl {
+            annotations: Vec::new(),
+            name,
+            summary,
+            capabilities,
+        })
     }
 
     // ── Coverage (RFC A3) ────────────────────────────────

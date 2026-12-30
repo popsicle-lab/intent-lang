@@ -24,6 +24,7 @@ pub enum Site {
     Goal,
     Coverage,
     Example,
+    Product,
 }
 
 impl Site {
@@ -39,6 +40,7 @@ impl Site {
             Site::Goal => "goal",
             Site::Coverage => "coverage",
             Site::Example => "example",
+            Site::Product => "product",
         }
     }
 }
@@ -69,6 +71,7 @@ pub fn annotations_of(d: &Declaration) -> Option<(Site, &[Annotation])> {
         Declaration::Goal(g) => (Site::Goal, &g.annotations),
         Declaration::Coverage(c) => (Site::Coverage, &c.annotations),
         Declaration::Example(e) => (Site::Example, &e.annotations),
+        Declaration::Product(p) => (Site::Product, &p.annotations),
         Declaration::Import(_) => return None,
     })
 }
@@ -136,6 +139,7 @@ fn decl_name(d: &Declaration) -> String {
         Declaration::Goal(g) => g.name.clone(),
         Declaration::Coverage(c) => c.name.clone(),
         Declaration::Example(e) => e.intent.clone(),
+        Declaration::Product(p) => p.name.clone(),
         Declaration::Import(_) => String::new(),
     }
 }

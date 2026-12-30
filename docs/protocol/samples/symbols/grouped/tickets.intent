@@ -1,3 +1,9 @@
+product "售后工单" {
+  summary: "客户自己提交，客服按时处理"
+  capability "自助售后": "客户从提交到关单"
+  capability "流转协作": "客服接手、转派和升级"
+}
+
 enum Status { Active, Closed }
 type Ticket { status: Status  urgent: Bool }
 

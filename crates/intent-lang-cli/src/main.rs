@@ -299,12 +299,12 @@ fn main() {
         }
         Commands::Parse { file } => cmd_parse(&file),
         Commands::Symbols { path } => match symbols::collect(&path) {
-            Ok((program, files)) => println!(
+            Ok(s) => println!(
                 "{}",
                 artifact(
                     "intent.symbols",
-                    serde_json::json!({ "mode": if program { "program" } else { "file" }, "root": display(&path) }),
-                    &serde_json::json!({ "files": files }),
+                    serde_json::json!({ "mode": if s.program { "program" } else { "file" }, "root": display(&path) }),
+                    &serde_json::json!({ "product": s.product, "files": s.files }),
                 )
             ),
             Err(e) => fail(&path, "E0010", e, 1, 1),
