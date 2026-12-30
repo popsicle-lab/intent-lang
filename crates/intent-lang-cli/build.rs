@@ -10,8 +10,14 @@ fn main() {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    if let Some(c) = git(&["rev-parse", "--short=7", "HEAD"]) {
-        println!("cargo:rustc-env=INTENT_GIT_COMMIT={c}");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    // Always set: a published crate is built outside any repository.
+    match git(&["rev-parse", "--short=7", "HEAD"]) {
+        Some(c) => {
+            println!("cargo:rustc-env=INTENT_GIT_COMMIT={c}");
+            println!("cargo:rustc-env=INTENT_VERSION={version} ({c})");
+        }
+        None => println!("cargo:rustc-env=INTENT_VERSION={version}"),
     }
     // Rebuild when HEAD moves: HEAD itself and the branch ref it points at.
     if let Some(dir) = git(&["rev-parse", "--git-dir"]) {
