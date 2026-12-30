@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use intent_lang_syntax::ast::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use z3::{with_z3_config, Config, SatResult, Solver};
 
 use crate::vcgen::{VcKind, VerificationCondition};
@@ -38,7 +38,7 @@ pub struct Counterexample {
 /// One state path of a model, before and after the operation. A side is
 /// `None` when no assertion mentions it, so the model leaves it unconstrained;
 /// scalar inputs never have a post-state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateValue {
     pub path: String,
     pub pre: Option<String>,

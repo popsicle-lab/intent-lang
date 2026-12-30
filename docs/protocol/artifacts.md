@@ -1486,6 +1486,187 @@
 
 ---
 
+## `intent.exploration`
+
+**来源**：`intent --format json explore <文件> [--config <toml>] [--without <子句 ID>]...`，设定默认是 `<文件>.explore.toml`
+
+**用途**：规格阶段找操作之间的问题：消息乱序、重发、丢失、断线时，有没有一个操作序列会破坏安全规则。
+
+```json
+{
+  "kind": "intent.exploration",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "76dfa26"
+  },
+  "file": "examples/explore/estop/estop.intent",
+  "config": "examples/explore/estop/estop.intent.explore.toml",
+  "fingerprint": "sha256:6344b66b91c353d40eb9b65ba62ed3c785b3d0161372384e864a8b025b06610b",
+  "bounds": {
+    "max_depth": 9,
+    "max_states": 200000
+  },
+  "verdict": "violated",
+  "reason": null,
+  "complete": true,
+  "limits_hit": [
+    "actions.PressRelease.max"
+  ],
+  "faults_off": [
+    "channels.control.drops"
+  ],
+  "without": [
+    "ApplyControl/newer"
+  ],
+  "not_modeled": [],
+  "properties": [
+    {
+      "rule": "StopIsNotUndone/invariant[0]",
+      "text": "((((d.id == c.target) && c.wantsStop)) ==> d.stopped)",
+      "scope": "quiescent",
+      "violated": true,
+      "checked": 155
+    }
+  ],
+  "counterexamples": [
+    {
+      "kind": "property",
+      "rule": "LastCommandWins/invariant[0]",
+      "text": "((d.id == c.target) ==> (d.stopped == c.wantsStop))",
+      "objects": {
+        "c": "console1",
+        "d": "device1"
+      },
+      "initial": [
+        {
+          "path": "console1.target",
+          "value": "1"
+        }
+      ],
+      "steps": [
+        {
+          "n": 1,
+          "kind": "action",
+          "operation": "PressStop",
+          "channel": null,
+          "objects": {
+            "c": "console1",
+            "m": "control#1"
+          },
+          "inputs": [],
+          "message": null,
+          "sent": {
+            "label": "control#1",
+            "fields": [
+              {
+                "path": "device",
+                "value": "1"
+              }
+            ]
+          },
+          "repeats": false,
+          "rejected_by": [],
+          "changes": [
+            {
+              "path": "console1.seq",
+              "pre": "0",
+              "post": "1"
+            }
+          ],
+          "pending": [
+            "control#1"
+          ]
+        },
+        {
+          "n": 3,
+          "kind": "deliver",
+          "operation": "ApplyControl",
+          "channel": "control",
+          "objects": {
+            "d": "device1",
+            "m": "control#2"
+          },
+          "inputs": [],
+          "message": {
+            "label": "control#2",
+            "fields": [
+              {
+                "path": "device",
+                "value": "1"
+              }
+            ]
+          },
+          "sent": null,
+          "repeats": false,
+          "rejected_by": [],
+          "changes": [
+            {
+              "path": "device1.lastSeq",
+              "pre": "0",
+              "post": "2"
+            }
+          ],
+          "pending": [
+            "control#1"
+          ]
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "states": 1384,
+    "transitions": 3612,
+    "depth": 9,
+    "quiescent_states": 155,
+    "operations": {
+      "ApplyControl": {
+        "applied": 2858,
+        "rejected": 0
+      },
+      "PressRelease": {
+        "applied": 258,
+        "rejected": 0
+      },
+      "PressStop": {
+        "applied": 568,
+        "rejected": 0
+      }
+    }
+  }
+}
+```
+
+`fingerprint` 是需求（含导入的文件）与设定内容的 SHA-256：相同才是同一份模型。`bounds` 是设定的搜索范围，`without` 是这次故意去掉的子句。
+
+| `verdict` | 含义 | 退出码 |
+|---|---|---|
+| `violated` | 找到反例 | 1 |
+| `none-found` | 界内没有找到。只对这份设定成立，不等于安全 | 0 |
+| `resource-exhausted` | 状态数到了 `max_states`，搜索没有做完 | 2 |
+| `unsupported` | 模型里有推演不了的写法或设定有错，`reason` 写明是哪条 | 2 |
+
+| 字段 | 说明 |
+|---|---|
+| `complete` | 设定允许的状态是否全部走到。为 `false` 时是被 `max_depth` 或 `max_states` 截断 |
+| `limits_hit[]` | 挡住过搜索的上限，如 `actions.PressStop.max`、`channels.control.capacity`、`max_depth` |
+| `faults_off[]` | 设定里没有打开的故障，这份结果没有说它们会怎样 |
+| `not_modeled[]` | 需求里有、设定没有用到的 intent |
+| `properties[]` | 检查的规则。`scope`：`always`（每一步之后）\| `quiescent`（没有消息在路上、没有断线、没有待执行的重连操作时）。`checked` 是检查过的次数，为 0 表示从没检查过，不算通过 |
+| `counterexamples[]` | 每条规则最短的一个，短的在前。`kind`：`property`（规则被违反）\| `unspecified`（消息到了，操作的 `require` 不成立，又没有写 `else reject`）\| `no-outcome`（前提成立，但没有结果能满足全部 `ensure`） |
+| `counterexamples[].objects` | 规则的参数各是哪个对象 |
+| `counterexamples[].initial[]`、`steps[].changes[]` | 初始状态，以及每一步改变的字段（`对象名.字段`） |
+| `steps[].kind` | `action`（有人发起操作）\| `deliver`（消息送到）\| `drop`（消息丢失）\| `disconnect` \| `reconnect` \| `resync`（重连后必须执行的操作） |
+| `steps[].message`、`sent` | 这一步送到（或丢失）的消息、发出的消息。`label` 是 `通道#第几条`；`repeats` 为 `true` 表示这条消息之后还会再到一次 |
+| `steps[].rejected_by[]` | 不成立的 `else reject` 子句；操作被拒绝，状态不变 |
+| `steps[].pending[]` | 这一步之后还在路上的消息 |
+| `stats.operations` | 每个操作执行与被拒绝的次数。`applied` 为 0 的操作从没执行过，多半是设定的问题 |
+
+设定文件的写法见 [RFC](../rfc-bounded-exploration.md) D1。
+
+---
+
 ## `intent.binding_check`
 
 **来源**：`intent --format json accept check <文件> [--binding <toml>] [--coverage <junit.xml|json>]... [--strict]`
@@ -1578,6 +1759,7 @@
 | `symbols` | 生成成功 | 根文件无法加载 | — |
 | `parse` | 解析成功 | 解析失败 | — |
 | `coverage`、`diff`、`impact`、`testspec`、`explain`、`trace` | 生成成功 | 文件无法加载、导入有错、名字不存在 | — |
+| `explore` | 界内没有反例 | 有反例，或文件无法加载 | 搜索没有做完、推演不了、设定有错 |
 | `accept check` | 绑定与需求一致 | 有错误级发现 | 绑定文件读不了 |
 | `accept gen` | 生成成功 | 文件无法加载 | 类型检查错误、绑定非法或 `accept check` 有错误 |
 | `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误 |

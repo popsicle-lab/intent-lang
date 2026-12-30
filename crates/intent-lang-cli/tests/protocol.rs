@@ -27,6 +27,10 @@ const OPAQUE: &[&str] = &[
     "files[].safeties[].annotations[].args[]",
     "files[].goals[].annotations[].args[]",
     "goal_clauses",
+    "counterexamples[].objects",
+    "counterexamples[].steps[].objects",
+    "stats.operations",
+    "summary.gaps",
     "summary.operations.undetermined_reasons",
     "diff.summary.operations.undetermined_reasons",
 ];
@@ -124,6 +128,12 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             "Transfer",
         ]),
         "intent.trace_report" => intent(&["trace", "examples/plc4x/plc4x.intent"]),
+        "intent.exploration" => intent(&[
+            "explore",
+            "examples/explore/estop/estop.intent",
+            "--without",
+            "ApplyControl/newer",
+        ]),
         "intent.error" => intent(&["testspec", &format!("{F}/broken.intent")]),
         "intent.binding_check" => intent(&[
             "accept",

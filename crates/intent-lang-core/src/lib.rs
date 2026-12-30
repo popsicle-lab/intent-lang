@@ -3,6 +3,7 @@ pub mod annotations;
 pub mod condition;
 pub mod diff;
 pub mod example;
+pub mod explore;
 pub mod lifecycle;
 pub mod product;
 pub mod program;

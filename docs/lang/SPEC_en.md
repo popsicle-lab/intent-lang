@@ -240,6 +240,21 @@ matching objects by the declared **type** of a parameter and changes by
   judged. This is recorded only as a `safety_concerns` entry in the JSON output.
 - `@asis` operations are not judged.
 
+### 4.2 Between operations: bounded exploration
+
+A safety rule is proved one operation at a time: it held before, so it holds
+after. Trouble caused by messages that arrive late, reordered, or twice is in no
+single operation. `intent explore <file>` runs the operations and messages in
+every order that `<file>.explore.toml` allows and reports the shortest sequence
+that breaks a rule. There is no new syntax: a message is a parameter. The sending
+operation describes it with `ensure m.x' == ...`; the receiving one reads it.
+See `docs/rfc-bounded-exploration.md` and `examples/explore/`.
+
+A rule that need only hold while no message is under way is still written as a
+`safety` and listed as `quiescent` in the configuration. Give it a combination of
+parameters no single operation has, or `intent check` will require every
+operation to keep it.
+
 ---
 
 ## 5. Theorems

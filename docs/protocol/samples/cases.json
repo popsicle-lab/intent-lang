@@ -37,6 +37,14 @@
     { "name": "symbols/lifecycles", "args": ["symbols", "docs/protocol/samples/symbols/lifecycles"], "exit": 0,
       "meaning": "状态机：多来源、带条件、自环、说不清来源的转移，声明的起点、推导的起点和没有依据的起点，同一个枚举在两个对象上是两台" },
     { "name": "symbols/no-lifecycle", "args": ["symbols", "docs/protocol/samples/symbols/ungrouped"], "exit": 0,
-      "meaning": "没有 `@lifecycle` 就没有状态机：`lifecycles` 为空，不猜" }
+      "meaning": "没有 `@lifecycle` 就没有状态机：`lifecycles` 为空，不猜" },
+    { "name": "explore/none-found", "args": ["explore", "examples/explore/estop/estop.intent"], "exit": 0,
+      "meaning": "界内没有找到反例。`complete` 为 true 说明走完了这份设定允许的全部状态，仍然不等于安全：看 `faults_off`、`limits_hit`" },
+    { "name": "explore/violated", "args": ["explore", "examples/explore/estop/estop.intent", "--without", "ApplyControl/newer"], "exit": 1,
+      "meaning": "去掉次序检查：停止、解除、停止，解除最后才到。每一步有消息、状态变化和还在路上的消息" },
+    { "name": "explore/exhausted", "args": ["explore", "examples/explore/estop/estop.intent", "--config", "docs/protocol/samples/explore/exhausted.explore.toml"], "exit": 2,
+      "meaning": "状态数到了上限，搜索没有做完：`resource-exhausted`，不是没有找到" },
+    { "name": "explore/unsupported", "args": ["explore", "docs/protocol/samples/explore/unsupported/level.intent"], "exit": 2,
+      "meaning": "操作的结果没有写清楚，推演不了：`unsupported`，`reason` 写明缺什么" }
   ]
 }

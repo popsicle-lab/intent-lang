@@ -1,0 +1,52 @@
+// ============================================================
+// 订单：付款后通知仓库发货，客户在发货前取消。通知可能在取消之后才到。
+//
+//   intent check   orders.intent
+//   intent explore orders.intent
+//   intent explore orders.intent --without Ship/still_wanted     # 取消后照样发货
+// ============================================================
+
+enum Stage { Placed, Paid, Cancelled }
+type Order { stage: Stage }
+type Shipment { parcels: Int }
+type ShipRequest { parcels: Int }
+
+goal "取消的订单不会发货" { realized_by: [Pay, Cancel, Ship, CancelledStaysHome] }
+
+intent Pay(o: Order, r: ShipRequest) {
+  modifies o.stage, r.parcels
+  require placed: o.stage == Placed else reject
+  ensure paid:  o.stage' == Paid
+  ensure asked: r.parcels' == 1
+}
+
+intent Cancel(o: Order, s: Shipment) {
+  modifies o.stage
+  require not_sent: s.parcels == 0 else reject
+  ensure cancelled: o.stage' == Cancelled
+}
+
+intent Ship(o: Order, s: Shipment, r: ShipRequest) {
+  modifies s.parcels
+  require still_wanted: o.stage == Paid else reject
+  ensure shipped: s.parcels' == s.parcels + r.parcels
+}
+
+safety CancelledStaysHome(o: Order, s: Shipment) {
+  invariant o.stage == Cancelled ==> s.parcels == 0
+}
+
+example Pay "付款" {
+  given:  { o.stage: Placed }
+  expect: { o.stage': Paid, r.parcels': 1 }
+}
+
+example Cancel "付款后取消" {
+  given:  { o.stage: Paid, s.parcels: 0 }
+  expect: { o.stage': Cancelled }
+}
+
+example Ship "发货" {
+  given:  { o.stage: Paid, s.parcels: 0, r.parcels: 1 }
+  expect: { s.parcels': 1 }
+}
