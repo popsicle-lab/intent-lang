@@ -425,6 +425,24 @@ fn a_directory_is_one_program() {
     );
 }
 
+/// A goal's name is prose; `@id` is what stays when it is reworded.
+#[test]
+fn a_goal_with_an_id_survives_a_new_name() {
+    let goal = |ann: &str, name: &str| {
+        op("require c.admin") + &format!("\n{ann} goal \"{name}\" {{ realized_by: [Op] }}")
+    };
+    let id = "@id(\"resize\")";
+    let r = diff_files(&goal(id, "old words"), &goal(id, "new words"));
+    let c = change(&r, "new words");
+    assert_eq!(c.kind, ChangeKind::Modified);
+    assert_eq!(c.details, vec!["- name: old words", "+ name: new words"]);
+    assert_eq!(r.goals.len(), 1);
+    assert_eq!(r.goals[0].id.as_deref(), Some("resize"));
+
+    let r = diff_files(&goal("", "old words"), &goal("", "new words"));
+    assert_eq!((r.summary.added, r.summary.removed), (1, 1));
+}
+
 #[test]
 fn two_types_of_one_name_stay_apart() {
     let old = [

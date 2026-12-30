@@ -1,0 +1,86 @@
+{
+  "kind": "intent.diff",
+  "schema_version": 2,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "old": "docs/protocol/samples/diff/reject-only/old",
+  "new": "docs/protocol/samples/diff/reject-only/new",
+  "goals": [],
+  "unclaimed_operations": [
+    "Resize"
+  ],
+  "changes": [
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Resize",
+      "file": "pool.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- require: (size > 0)",
+        "+ require: (size > 0) else reject"
+      ],
+      "goals": [],
+      "precondition": {
+        "direction": "unchanged"
+      },
+      "postcondition": {
+        "direction": "unchanged"
+      },
+      "clauses": [],
+      "reject": {
+        "added": [
+          "Resize/positive"
+        ],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    }
+  ],
+  "moved": [],
+  "assumed_renames": [],
+  "summary": {
+    "added": 0,
+    "removed": 0,
+    "modified": 1,
+    "moved": 0,
+    "potentially_breaking": 0,
+    "operations": {
+      "compared": 1,
+      "equivalent": 0,
+      "undetermined": 0,
+      "undetermined_reasons": {},
+      "precondition": {
+        "unchanged": 1,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "postcondition": {
+        "unchanged": 1,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 1,
+      "reject_removed": 0
+    },
+    "solver_queries": 0
+  }
+}

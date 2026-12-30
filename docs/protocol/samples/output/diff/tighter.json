@@ -1,0 +1,120 @@
+{
+  "kind": "intent.diff",
+  "schema_version": 2,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "old": "docs/protocol/samples/diff/tighter/old",
+  "new": "docs/protocol/samples/diff/tighter/new",
+  "goals": [],
+  "unclaimed_operations": [
+    "Resize"
+  ],
+  "changes": [
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Resize",
+      "file": "pool.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- require: (c.orgAdmin || c.admin) else reject",
+        "+ require: c.orgAdmin else reject"
+      ],
+      "goals": [],
+      "precondition": {
+        "direction": "tighter",
+        "excluded": [
+          {
+            "path": "c.admin",
+            "pre": "true",
+            "post": null
+          },
+          {
+            "path": "c.orgAdmin",
+            "pre": "false",
+            "post": null
+          }
+        ]
+      },
+      "postcondition": {
+        "direction": "unchanged"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Resize/role",
+          "clause_kind": "require",
+          "text": "(c.orgAdmin || c.admin)",
+          "else_reject": true,
+          "effect": "implied"
+        },
+        {
+          "change": "added",
+          "id": "Resize/role",
+          "clause_kind": "require",
+          "text": "c.orgAdmin",
+          "else_reject": true,
+          "effect": "changes-behavior",
+          "example": [
+            {
+              "path": "c.orgAdmin",
+              "pre": "false",
+              "post": null
+            }
+          ]
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    }
+  ],
+  "moved": [],
+  "assumed_renames": [],
+  "summary": {
+    "added": 0,
+    "removed": 0,
+    "modified": 1,
+    "moved": 0,
+    "potentially_breaking": 0,
+    "operations": {
+      "compared": 1,
+      "equivalent": 0,
+      "undetermined": 0,
+      "undetermined_reasons": {},
+      "precondition": {
+        "unchanged": 0,
+        "equivalent": 0,
+        "tighter": 1,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "postcondition": {
+        "unchanged": 1,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 0,
+      "reject_removed": 0
+    },
+    "solver_queries": 4
+  }
+}

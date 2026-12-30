@@ -1,0 +1,222 @@
+{
+  "kind": "intent.symbols",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "root": "docs/protocol/samples/symbols/cross-file",
+  "files": [
+    {
+      "file": "docs/protocol/samples/symbols/cross-file/concepts.intent",
+      "imports": [],
+      "types": [
+        {
+          "name": "Invoice",
+          "line": 2,
+          "annotations": [],
+          "concept": null,
+          "fields": [
+            {
+              "type": "Status",
+              "declared_in": {
+                "file": "docs/protocol/samples/symbols/cross-file/concepts.intent",
+                "name": "Status"
+              },
+              "name": "status"
+            }
+          ]
+        }
+      ],
+      "enums": [
+        {
+          "name": "Status",
+          "line": 1,
+          "annotations": [],
+          "concept": null,
+          "lifecycle": false,
+          "variants": [
+            "Draft",
+            "Sent"
+          ]
+        }
+      ],
+      "functions": [],
+      "intents": [],
+      "safeties": [],
+      "theorems": [],
+      "goals": [],
+      "examples": [],
+      "errors": []
+    },
+    {
+      "file": "docs/protocol/samples/symbols/cross-file/draft.intent",
+      "imports": [
+        {
+          "path": "./concepts.intent",
+          "alias": "concepts",
+          "resolved": "docs/protocol/samples/symbols/cross-file/concepts.intent"
+        }
+      ],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [
+        {
+          "name": "Draft",
+          "line": 3,
+          "lifecycle": "current",
+          "annotations": [],
+          "params": [
+            {
+              "type": "Invoice",
+              "declared_in": {
+                "file": "docs/protocol/samples/symbols/cross-file/concepts.intent",
+                "name": "Invoice"
+              },
+              "name": "i"
+            }
+          ],
+          "modifies": null,
+          "clauses": [
+            {
+              "id": "Draft/ensure[0]",
+              "line": 3,
+              "kind": "ensure",
+              "label": null,
+              "else_reject": false,
+              "executability": "machine",
+              "text": "(i.status' == Draft)",
+              "written": "i.status' == Status.Draft"
+            }
+          ],
+          "examples": 0
+        }
+      ],
+      "safeties": [],
+      "theorems": [],
+      "goals": [],
+      "examples": [],
+      "errors": []
+    },
+    {
+      "file": "docs/protocol/samples/symbols/cross-file/goals.intent",
+      "imports": [],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [],
+      "safeties": [],
+      "theorems": [],
+      "goals": [
+        {
+          "id": null,
+          "name": "发票可以开出",
+          "line": 1,
+          "annotations": [],
+          "kind": null,
+          "group": null,
+          "rationale": null,
+          "measure": null,
+          "stakeholder": [],
+          "realized_by": [
+            "Draft",
+            "Send",
+            "Archive"
+          ],
+          "realizers": [
+            {
+              "name": "Draft",
+              "kind": "intent",
+              "declared_in": [
+                {
+                  "file": "docs/protocol/samples/symbols/cross-file/draft.intent",
+                  "line": 3
+                }
+              ]
+            },
+            {
+              "name": "Send",
+              "kind": "intent",
+              "declared_in": [
+                {
+                  "file": "docs/protocol/samples/symbols/cross-file/send.intent",
+                  "line": 3
+                }
+              ]
+            },
+            {
+              "name": "Archive",
+              "kind": null,
+              "declared_in": []
+            }
+          ]
+        }
+      ],
+      "examples": [],
+      "errors": []
+    },
+    {
+      "file": "docs/protocol/samples/symbols/cross-file/send.intent",
+      "imports": [
+        {
+          "path": "./concepts.intent",
+          "alias": "concepts",
+          "resolved": "docs/protocol/samples/symbols/cross-file/concepts.intent"
+        }
+      ],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [
+        {
+          "name": "Send",
+          "line": 3,
+          "lifecycle": "current",
+          "annotations": [],
+          "params": [
+            {
+              "type": "Invoice",
+              "declared_in": {
+                "file": "docs/protocol/samples/symbols/cross-file/concepts.intent",
+                "name": "Invoice"
+              },
+              "name": "i"
+            }
+          ],
+          "modifies": null,
+          "clauses": [
+            {
+              "id": "Send/require[0]",
+              "line": 4,
+              "kind": "require",
+              "label": null,
+              "else_reject": false,
+              "executability": "machine",
+              "text": "(i.status == Draft)",
+              "written": "i.status == Status.Draft"
+            },
+            {
+              "id": "Send/ensure[0]",
+              "line": 5,
+              "kind": "ensure",
+              "label": null,
+              "else_reject": false,
+              "executability": "machine",
+              "text": "(i.status' == Sent)",
+              "written": "i.status' == Sent"
+            }
+          ],
+          "examples": 0
+        }
+      ],
+      "safeties": [],
+      "theorems": [],
+      "goals": [],
+      "examples": [],
+      "errors": []
+    }
+  ]
+}

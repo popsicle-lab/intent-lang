@@ -1,0 +1,118 @@
+{
+  "kind": "intent.diff",
+  "schema_version": 2,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "old": "docs/protocol/samples/diff/undetermined/old",
+  "new": "docs/protocol/samples/diff/undetermined/new",
+  "goals": [],
+  "unclaimed_operations": [
+    "Resize"
+  ],
+  "changes": [
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Resize",
+      "file": "pool.intent",
+      "potentially_breaking": true,
+      "details": [
+        "- require: (p.frozen == false) else reject",
+        "+ require: (p.locks == 0) else reject"
+      ],
+      "goals": [],
+      "precondition": {
+        "direction": "undetermined",
+        "reason": {
+          "code": "fields-changed",
+          "message": "the old clauses use `p.frozen`, which the new version does not have; new there: `p.locks`"
+        }
+      },
+      "postcondition": {
+        "direction": "unchanged"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Resize/idle",
+          "clause_kind": "require",
+          "text": "(p.frozen == false)",
+          "else_reject": true,
+          "effect": "undetermined"
+        },
+        {
+          "change": "added",
+          "id": "Resize/idle",
+          "clause_kind": "require",
+          "text": "(p.locks == 0)",
+          "else_reject": true,
+          "effect": "undetermined"
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    },
+    {
+      "kind": "modified",
+      "decl_kind": "type",
+      "name": "Pool",
+      "file": "pool.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- field: frozen: Bool",
+        "+ field: locks: Int"
+      ]
+    }
+  ],
+  "moved": [],
+  "assumed_renames": [],
+  "summary": {
+    "added": 0,
+    "removed": 0,
+    "modified": 2,
+    "moved": 0,
+    "potentially_breaking": 1,
+    "operations": {
+      "compared": 1,
+      "equivalent": 0,
+      "undetermined": 1,
+      "undetermined_reasons": {
+        "fields-changed": 1
+      },
+      "precondition": {
+        "unchanged": 0,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 1
+      },
+      "postcondition": {
+        "unchanged": 1,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 0,
+      "reject_removed": 0
+    },
+    "solver_queries": 0
+  }
+}

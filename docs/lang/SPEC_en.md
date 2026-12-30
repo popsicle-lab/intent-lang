@@ -622,7 +622,7 @@ annotation_arg  ::= (IDENT ":")? expr
 ```
 
 Annotations may precede any declaration except `import`. The syntax tree keeps
-them all. Except for `@concept`, the checker does not interpret their arguments.
+them all. Except for `@concept` and `@id`, the checker does not interpret their arguments.
 
 | Annotation | Location | Meaning |
 | --- | --- | --- |
@@ -630,12 +630,13 @@ them all. Except for `@concept`, the checker does not interpret their arguments.
 | `@source(...)` | Any declaration that accepts annotations | Origin of the requirement |
 | `@doc("...")` | Any declaration that accepts annotations | One-sentence description |
 | `@capability("topic")` / `@guardrail("topic")` | Goal | Kind of goal and topic group |
+| `@id("<id>")` | Goal | Stable identity of the goal. A goal's name is prose; when it is reworded, `intent diff` and downstream tools recognize the goal by its id. Takes exactly one string, unique across the program (`E0014`). |
 | `@lifecycle` | Enum | Enables lifecycle checks |
 | `@concept("<id>")` | Type or enum | Corresponding concept in an external vocabulary. Takes exactly one string, passed unchanged to the symbol inventory. |
 
 - An unknown annotation produces warning `W0013`. Register project annotations
   such as `priority` with `--allow-annotation priority`. The option is repeatable.
-- A misplaced built-in annotation or invalid `@concept` argument produces
+- A misplaced built-in annotation or invalid `@concept` or `@id` argument produces
   warning `W0014`.
 - Fields cannot carry annotations.
 

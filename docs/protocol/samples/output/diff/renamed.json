@@ -1,0 +1,140 @@
+{
+  "kind": "intent.diff",
+  "schema_version": 2,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "old": "docs/protocol/samples/diff/renamed/old",
+  "new": "docs/protocol/samples/diff/renamed/new",
+  "goals": [
+    {
+      "id": "ticket-refusal",
+      "name": "客服可以拒绝不受理的工单",
+      "kind": null,
+      "group": null,
+      "change": "modified",
+      "operations": [
+        "Refuse"
+      ]
+    }
+  ],
+  "unclaimed_operations": [],
+  "changes": [
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Refuse",
+      "file": "ticket.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- ensure: (t.status' == Rejected)",
+        "+ ensure: (t.status' == TicketRejected)"
+      ],
+      "goals": [
+        "客服可以拒绝不受理的工单"
+      ],
+      "precondition": {
+        "direction": "unchanged"
+      },
+      "postcondition": {
+        "direction": "equivalent"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Refuse/refused",
+          "clause_kind": "ensure",
+          "text": "(t.status' == Rejected)",
+          "else_reject": false,
+          "effect": "implied"
+        },
+        {
+          "change": "added",
+          "id": "Refuse/refused",
+          "clause_kind": "ensure",
+          "text": "(t.status' == TicketRejected)",
+          "else_reject": false,
+          "effect": "implied"
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    },
+    {
+      "kind": "modified",
+      "decl_kind": "goal",
+      "name": "客服可以拒绝不受理的工单",
+      "file": "ticket.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- name: 可以拒绝工单",
+        "+ name: 客服可以拒绝不受理的工单"
+      ]
+    },
+    {
+      "kind": "modified",
+      "decl_kind": "enum",
+      "name": "Status",
+      "file": "ticket.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- variant: Rejected",
+        "+ variant: TicketRejected"
+      ]
+    }
+  ],
+  "moved": [],
+  "assumed_renames": [
+    {
+      "enum": "Status",
+      "from": "Rejected",
+      "to": "TicketRejected"
+    }
+  ],
+  "summary": {
+    "added": 0,
+    "removed": 0,
+    "modified": 3,
+    "moved": 0,
+    "potentially_breaking": 0,
+    "operations": {
+      "compared": 1,
+      "equivalent": 1,
+      "undetermined": 0,
+      "undetermined_reasons": {},
+      "precondition": {
+        "unchanged": 1,
+        "equivalent": 0,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "postcondition": {
+        "unchanged": 0,
+        "equivalent": 1,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 0,
+      "reject_removed": 0
+    },
+    "solver_queries": 5
+  }
+}

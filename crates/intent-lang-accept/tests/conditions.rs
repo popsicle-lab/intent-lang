@@ -180,6 +180,29 @@ fn a_condition_on_the_state_afterwards_is_undetermined_not_passed_silently() {
     assert_eq!(r.summary.conditions.clauses_undetermined, 1);
 }
 
+/// A solver that gave up has not shown that the condition is impossible.
+#[test]
+fn an_unsolved_condition_is_reported_as_not_known() {
+    use intent_lang_accept::codegen::BranchReach;
+    let mut gen = generated(
+        "  require small: b.size < 10\n\
+         \x20 ensure done: b.deleted' == true\n\
+         \x20 ensure huge: b.size > 100 ==> b.deleted' == true",
+    );
+    let branch = &mut gen.manifest.conditions[0].branches[0];
+    branch.reach = BranchReach::Unknown;
+    branch.reason = Some("Z3 returned unknown".to_string());
+    let r = all_passed(&gen, GateMode::Strict);
+    let huge = clause(&r, "Reclaim/huge");
+    assert_eq!(huge.status, ClauseStatus::Unexercised);
+    let reason = huge.reason.as_deref().unwrap();
+    assert!(
+        reason.contains("not known: Z3 returned unknown"),
+        "{reason}"
+    );
+    assert_eq!(r.gate.verdict, Verdict::Fail);
+}
+
 #[test]
 fn hand_written_tests_can_cover_an_unexercised_clause() {
     let gen = generated(

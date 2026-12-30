@@ -5,7 +5,7 @@
 //! type to an external vocabulary. A misspelled `@tobe` silently makes an
 //! intent unannotated and a stray `@asis` silently skips it, so names and
 //! placement are checked. Arguments are not interpreted, except that
-//! `@concept` must carry exactly one string.
+//! `@concept` and `@id` must carry exactly one string.
 
 use intent_lang_syntax::ast::*;
 
@@ -53,6 +53,7 @@ pub const KNOWN: &[(&str, Option<&[Site]>)] = &[
     ("guardrail", Some(&[Site::Goal])),
     ("lifecycle", Some(&[Site::Enum])),
     ("concept", Some(&[Site::Type, Site::Enum])),
+    ("id", Some(&[Site::Goal])),
 ];
 
 /// The annotations of a declaration and its site.
@@ -74,9 +75,46 @@ pub fn annotations_of(d: &Declaration) -> Option<(Site, &[Annotation])> {
 
 /// The `@concept("…")` id of a type or enum, if any.
 pub fn concept_of(annotations: &[Annotation]) -> Option<String> {
+    single_string(annotations, "concept")
+}
+
+/// The `@id("…")` of a goal: what identifies it when its name, which is
+/// prose, is reworded.
+pub fn goal_id(g: &GoalDecl) -> Option<String> {
+    single_string(&g.annotations, "id")
+}
+
+/// `@capability("…")` or `@guardrail("…")` on a goal.
+pub struct GoalMark {
+    /// `capability` or `guardrail`.
+    pub kind: String,
+    /// The capability the goal belongs to.
+    pub group: Option<String>,
+}
+
+pub fn goal_mark(g: &GoalDecl) -> Option<GoalMark> {
+    let a = g
+        .annotations
+        .iter()
+        .find(|a| a.name == "capability" || a.name == "guardrail")?;
+    let group = match a.args.first() {
+        Some(AnnotationArg::Positional(e)) => match &e.node {
+            Expr::StringLit(s) => Some(s.clone()),
+            _ => Some(crate::analysis::expr_to_text(e)),
+        },
+        _ => None,
+    };
+    Some(GoalMark {
+        kind: a.name.clone(),
+        group,
+    })
+}
+
+/// The argument of annotation `name` when it is exactly one string.
+fn single_string(annotations: &[Annotation], name: &str) -> Option<String> {
     annotations
         .iter()
-        .find(|a| a.name == "concept")
+        .find(|a| a.name == name)
         .and_then(|a| match a.args.as_slice() {
             [AnnotationArg::Positional(e)] => match &e.node {
                 Expr::StringLit(s) => Some(s.clone()),
@@ -108,9 +146,11 @@ fn decl_name(d: &Declaration) -> String {
 /// - `W0013` unknown annotation name;
 /// - `W0014` known annotation in the wrong place, or `@concept` without
 ///   exactly one string argument;
-/// - `E0015` `@asis` and `@tobe` on the same intent.
+/// - `E0015` `@asis` and `@tobe` on the same intent;
+/// - `E0014` two goals of `decls` with the same `@id`.
 pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
     let warn = |code: &str, message: String, span: &Span, notes: Vec<String>| Diagnostic {
         level: DiagLevel::Warning,
         code: code.to_string(),
@@ -123,6 +163,11 @@ pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Ve
             continue;
         };
         let name = decl_name(&d.node);
+        if let Declaration::Goal(g) = &d.node {
+            if let Some(id) = goal_id(g).filter(|id| !ids.insert(id.clone())) {
+                out.push(duplicate_goal_id(&id, &d.span));
+            }
+        }
         for a in anns {
             match KNOWN.iter().find(|(n, _)| *n == a.name) {
                 None if extra.iter().any(|e| *e == a.name) => {}
@@ -147,15 +192,18 @@ pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Ve
                 )),
                 Some(_) => {}
             }
-            if a.name == "concept" && concept_of(std::slice::from_ref(a)).is_none() {
+            if ["concept", "id"].contains(&a.name.as_str())
+                && single_string(std::slice::from_ref(a), &a.name).is_none()
+            {
                 out.push(warn(
                     "W0014",
                     format!(
-                        "`@concept` on {} `{name}` needs exactly one string argument",
+                        "`@{}` on {} `{name}` needs exactly one string argument",
+                        a.name,
                         site.keyword()
                     ),
                     &d.span,
-                    vec!["e.g. `@concept(\"catalog.Product\")`".into()],
+                    vec![format!("e.g. `@{}(\"catalog.Product\")`", a.name)],
                 ));
             }
         }
@@ -173,6 +221,16 @@ pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Ve
         }
     }
     out
+}
+
+pub(crate) fn duplicate_goal_id(id: &str, span: &Span) -> Diagnostic {
+    Diagnostic {
+        level: DiagLevel::Error,
+        code: "E0014".into(),
+        message: format!("duplicate goal id `{id}`: `@id` must be unique across the program"),
+        span: span.clone(),
+        notes: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +276,18 @@ mod tests {
             &["owner"]
         )
         .is_empty());
+    }
+
+    #[test]
+    fn goal_ids_are_strings_and_unique() {
+        let goal =
+            |id: &str, name: &str| format!("@id({id}) goal \"{name}\" {{ realized_by: [X] }}\n");
+        assert!(codes(&(goal("\"a\"", "g") + &goal("\"b\"", "h")), &[]).is_empty());
+        assert_eq!(
+            codes(&(goal("\"a\"", "g") + &goal("\"a\"", "h")), &[]),
+            vec!["E0014"]
+        );
+        assert_eq!(codes(&goal("1", "g"), &[]), vec!["W0014"]);
     }
 
     #[test]

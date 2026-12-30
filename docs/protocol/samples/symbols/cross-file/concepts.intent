@@ -1,0 +1,2 @@
+enum Status { Draft, Sent }
+type Invoice { status: Status }

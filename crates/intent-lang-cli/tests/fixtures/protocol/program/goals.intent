@@ -1,3 +1,4 @@
 goal "产品可以完整走完生命周期" {
+  rationale: "目录里只有当前产品"
   realized_by: [CreateProduct, PublishProduct, RetireProduct]
 }

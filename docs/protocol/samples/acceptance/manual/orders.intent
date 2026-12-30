@@ -1,0 +1,7 @@
+type Order { paid: Bool  shipped: Bool  vip: Bool  items: Int  cancelled: Bool }
+
+intent Cancel(o: Order) {
+  modifies o.cancelled
+  require open: o.cancelled == false && o.items >= 1
+  ensure unshipped: o.shipped == false ==> o.cancelled'
+}
