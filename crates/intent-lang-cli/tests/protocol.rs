@@ -104,11 +104,20 @@ fn intent(args: &[&str]) -> Value {
     })
 }
 
-fn pytest_available() -> bool {
-    Command::new("python3")
+/// Can the artifact `kind`, which needs pytest, be produced here?
+fn pytest(kind: &str) -> bool {
+    let available = Command::new("python3")
         .args(["-m", "pytest", "--version"])
         .output()
-        .is_ok_and(|o| o.status.success())
+        .is_ok_and(|o| o.status.success());
+    assert!(
+        available || std::env::var_os("INTENT_REQUIRE_PYTEST").is_none(),
+        "INTENT_REQUIRE_PYTEST is set but python3 -m pytest is unavailable"
+    );
+    if !available {
+        eprintln!("skipping {kind}: python3/pytest not available");
+    }
+    available
 }
 
 fn actual(kind: &str, scratch: &Path) -> Option<Value> {
@@ -134,6 +143,15 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             "--without",
             "ApplyControl/newer",
         ]),
+        "intent.replay" => {
+            if !pytest(kind) {
+                return None;
+            }
+            let trace = scratch.join("trace.json");
+            let exploration = actual("intent.exploration", scratch)?;
+            std::fs::write(&trace, exploration.to_string()).unwrap();
+            intent(&["replay", trace.to_str().unwrap(), "--out", s])
+        }
         "intent.error" => intent(&["testspec", &format!("{F}/broken.intent")]),
         "intent.binding_check" => intent(&[
             "accept",
@@ -156,12 +174,7 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             .unwrap()
         }
         "intent.acceptance_report" => {
-            if !pytest_available() {
-                assert!(
-                    std::env::var_os("INTENT_REQUIRE_PYTEST").is_none(),
-                    "INTENT_REQUIRE_PYTEST is set but python3 -m pytest is unavailable"
-                );
-                eprintln!("skipping intent.acceptance_report: python3/pytest not available");
+            if !pytest(kind) {
                 return None;
             }
             intent(&[

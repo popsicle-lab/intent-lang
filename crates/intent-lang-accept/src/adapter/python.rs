@@ -8,11 +8,12 @@ use std::process::Command;
 use intent_lang_syntax::ast::BinOp;
 
 use super::{
-    call_expr, canonical_dir, indent, init_expr, quote, read_expr, violation, CaseCx, Lang,
-    RunError, RunRequest, OBSERVED_ENV,
+    call_expr, canonical_dir, indent, init_expr, quote, read_expr, replay_call, replay_read,
+    violation, CaseCx, Lang, RunError, RunRequest, OBSERVED_ENV,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
-use crate::codegen::{Case, Expect, GenError, GenRequest, Lit, TExpr, Untranslatable};
+use crate::codegen::{Case, Expect, GenError, GenRequest, Lit, TExpr, Untranslatable, ValueTy};
+use crate::replay::{Read, ReplayPlan, Var};
 use crate::report::{parse_junit, Outcome, TestResult};
 
 pub(crate) struct Python;
@@ -99,6 +100,37 @@ fn snapshot(cx: &CaseCx, var: &str) -> Vec<String> {
     out
 }
 
+/// The test function `name`: `lines`, then the fixture around `body`.
+fn function(b: &Binding, name: &str, mut lines: Vec<String>, body: Vec<String>) -> String {
+    match &b.fixture {
+        None => lines.extend(body),
+        Some(f) => {
+            lines.push(format!("world = {}", f.setup));
+            match &f.teardown {
+                None => lines.extend(body),
+                Some(teardown) => {
+                    lines.push("try:".to_string());
+                    lines.extend(body.into_iter().map(|l| format!("    {l}")));
+                    lines.push("finally:".to_string());
+                    lines.push(format!(
+                        "    {}",
+                        fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]))
+                    ));
+                }
+            }
+        }
+    }
+    let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
+    if is_async {
+        format!(
+            "def {name}():\n    async def case():\n{}    asyncio.run(case())\n\n\n",
+            indent(&lines, 2, "    ")
+        )
+    } else {
+        format!("def {name}():\n{}\n\n", indent(&lines, 1, "    "))
+    }
+}
+
 impl Lang for Python {
     fn test_name(&self, base: &str) -> String {
         format!("test_{base}")
@@ -170,37 +202,99 @@ impl Lang for Python {
             }
         }
 
-        let mut lines = vec![format!("# {}", case.comment)];
-        match &b.fixture {
-            None => lines.extend(body),
-            Some(f) => {
-                lines.push(format!("world = {}", f.setup));
-                match &f.teardown {
-                    None => lines.extend(body),
-                    Some(teardown) => {
-                        lines.push("try:".to_string());
-                        lines.extend(body.into_iter().map(|l| format!("    {l}")));
-                        lines.push("finally:".to_string());
-                        lines.push(format!(
-                            "    {}",
-                            fill_template(
-                                teardown,
-                                &BTreeMap::from([("world", "world".to_string())])
-                            )
-                        ));
+        Ok(function(b, name, vec![format!("# {}", case.comment)], body))
+    }
+
+    fn replay_path(&self, req: &GenRequest) -> PathBuf {
+        req.out_dir.join("test_replay.py")
+    }
+
+    fn render_replay(
+        &self,
+        b: &Binding,
+        name: &str,
+        plan: &ReplayPlan,
+    ) -> Result<String, Untranslatable> {
+        let vars = |vars: &[Var]| -> Result<Vec<String>, Untranslatable> {
+            vars.iter()
+                .map(|v| {
+                    let value = init_expr(b, &v.value, &|l| lit(b, l))?;
+                    Ok(format!("{} = {value}", ident(&v.name)))
+                })
+                .collect()
+        };
+        let reads = |n: usize, reads: &[Read]| -> Result<Vec<String>, Untranslatable> {
+            reads
+                .iter()
+                .map(|r| {
+                    let value = replay_read(b, r, ident(&r.var));
+                    let shown = match &r.ty {
+                        ValueTy::Enum(e) => {
+                            let variants: Result<Vec<String>, _> = r
+                                .variants
+                                .iter()
+                                .map(|v| {
+                                    let l = Lit::Enum {
+                                        ty: Some(e.clone()),
+                                        variant: v.clone(),
+                                    };
+                                    Ok(format!("({}, {})", quote(v), lit(b, &l)?))
+                                })
+                                .collect();
+                            format!("intent_variant({value}, [{}])", variants?.join(", "))
+                        }
+                        ValueTy::Str => format!("'\"' + str({value}) + '\"'"),
+                        ValueTy::Bool => format!("str(bool({value})).lower()"),
+                        _ => format!("str({value})"),
+                    };
+                    let path = quote(&r.path);
+                    Ok(format!("intent_record(\"value\", {n}, {path}, {shown})"))
+                })
+                .collect()
+        };
+        let mut body = vars(&plan.objects)?;
+        body.extend(reads(0, &plan.reads)?);
+        for s in &plan.steps {
+            body.push(format!("# {}. {}", s.n, s.comment));
+            body.extend(vars(&s.vars)?);
+            if let Some(c) = &s.call {
+                let call = replay_call(b, c, &ident);
+                body.push("outcome = \"applied\"".to_string());
+                body.push("try:".to_string());
+                match c.reject {
+                    None => body.push(format!("    {call}")),
+                    Some(RejectSignal::Raises { error_type }) => {
+                        body.push("    try:".to_string());
+                        body.push(format!("        {call}"));
+                        body.push(format!("    except {error_type}:"));
+                        body.push("        outcome = \"rejected\"".to_string());
+                    }
+                    Some(RejectSignal::ReturnsError { pattern }) => {
+                        let result = BTreeMap::from([("result", "result".to_string())]);
+                        body.push(format!("    result = {call}"));
+                        body.push(format!("    if {}:", fill_template(pattern, &result)));
+                        body.push("        outcome = \"rejected\"".to_string());
+                    }
+                    Some(other) => {
+                        return Err(Untranslatable::new(format!(
+                            "reject_signal of the `{}` adapter",
+                            other.adapter()
+                        )))
                     }
                 }
+                body.push("except Exception as e:".to_string());
+                body.push(format!(
+                    "    intent_record(\"outcome\", {}, f\"{{type(e).__name__}}: {{e}}\")",
+                    s.n
+                ));
+                body.push("    raise".to_string());
+                body.push(format!("intent_record(\"outcome\", {}, outcome)", s.n));
             }
+            body.extend(reads(s.n, &plan.reads)?);
+            body.extend(reads(s.n, &s.reads)?);
         }
-        let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
-        Ok(if is_async {
-            format!(
-                "def {name}():\n    async def case():\n{}    asyncio.run(case())\n\n\n",
-                indent(&lines, 2, "    ")
-            )
-        } else {
-            format!("def {name}():\n{}\n\n", indent(&lines, 1, "    "))
-        })
+        body.push("intent_record(\"end\")".to_string());
+        Ok(function(b, name, vec!["# replay".to_string()], body))
     }
 
     fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError> {
@@ -247,6 +341,20 @@ impl Lang for Python {
                 quote(OBSERVED_ENV)
             ));
         }
+        if cases.contains("intent_record(") {
+            out.push_str(&format!(
+                "def intent_record(*fields):\n    \
+                 # What the replay saw; `intent replay` reads it.\n    \
+                 import os\n    \
+                 path = os.environ.get({})\n    \
+                 if path:\n        \
+                 with open(path, \"a\", encoding=\"utf-8\") as f:\n            \
+                 f.write(\"\\t\".join(str(x).replace(\"\\n\", \"\\\\n\") for x in fields) + \"\\n\")\n\n\n\
+                 def intent_variant(value, variants):\n    \
+                 return next((n for n, v in variants if v == value), repr(value))\n\n\n",
+                quote(OBSERVED_ENV)
+            ));
+        }
         out.push_str(cases);
         Ok(out)
     }
@@ -272,6 +380,8 @@ impl Lang for Python {
             .arg("no:cacheprovider")
             .current_dir(&out_dir)
             .env(OBSERVED_ENV, run.observed)
+            // Two files written within a second look alike to the cache.
+            .env("PYTHONDONTWRITEBYTECODE", "1")
             .output()
             .map_err(|source| RunError::Spawn {
                 program: "python3",

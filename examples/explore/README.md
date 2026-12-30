@@ -15,6 +15,16 @@ intent explore estop.intent                                # 界内没有找到�
 intent explore estop.intent --without ApplyControl/newer   # 去掉规则：6 步的反例
 ```
 
+把反例放到真实实现上走一遍（Python、Go、Rust 各有一份实现和绑定，`ESTOP_DEMO_BUGGY=1`
+打开“只听最后收到的”缺陷）：
+
+```sh
+intent --format json explore estop.intent --without ApplyControl/newer > trace.json
+ESTOP_DEMO_BUGGY=1 intent replay trace.json                      # 复现：规则被违反
+intent replay trace.json                                         # 正确实现：第 6 步拒绝了迟到的解除
+intent replay trace.json --binding rust/estop.intent.bind.toml
+```
+
 有几个对象、谁会发起操作、消息会出什么问题、搜多远，写在 `<文件>.explore.toml` 里；
 操作做什么、什么算出错，都在 `.intent` 里。次序号是急停这份需求自己的协议，工具不认识它。
 

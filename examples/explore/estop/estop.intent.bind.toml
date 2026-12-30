@@ -1,0 +1,54 @@
+# python-pytest binding of estop.intent, for `intent accept run` and `intent replay`.
+
+[meta]
+intent_file = "estop.intent"
+adapter = "python-pytest"
+target = "estop_demo"
+name = "python"
+
+[types.Console]
+construct = "estop_demo.Console({target}, {seq}, {wantsStop})"
+
+[types.Device]
+construct = "estop_demo.Device({id}, {stopped}, {lastSeq})"
+
+[types.ControlMessage]
+construct = "estop_demo.ControlMessage({device}, {command}, {seq})"
+
+[state."Console.target"]
+read = "{self}.target"
+
+[state."Console.seq"]
+read = "{self}.seq"
+
+[state."Console.wantsStop"]
+read = "{self}.wants_stop"
+
+[state."Device.id"]
+read = "{self}.id"
+
+[state."Device.stopped"]
+read = "{self}.stopped"
+
+[state."Device.lastSeq"]
+read = "{self}.last_seq"
+
+[state."ControlMessage.device"]
+read = "{self}.device"
+
+[state."ControlMessage.command"]
+read = "{self}.command"
+
+[state."ControlMessage.seq"]
+read = "{self}.seq"
+
+[ops.PressStop]
+call = "estop_demo.press({c}, {m}, 'Stop')"
+
+[ops.PressRelease]
+call = "estop_demo.press({c}, {m}, 'Release')"
+
+[ops.ApplyControl]
+call = "estop_demo.apply_control({d}, {m})"
+reject_signal = "raises"
+error_type = "estop_demo.Stale"

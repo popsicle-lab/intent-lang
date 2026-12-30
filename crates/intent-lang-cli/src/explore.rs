@@ -25,7 +25,7 @@ fn default_config(file: &Path) -> PathBuf {
 
 /// Identifies what was explored: the sources with their imports, and the
 /// configuration.
-fn fingerprint(file: &intent_lang_core::program::ResolvedFile, config: &str) -> String {
+pub(crate) fn fingerprint(file: &intent_lang_core::program::ResolvedFile, config: &str) -> String {
     let mut hash = Sha256::new();
     let mut add = |text: &str| {
         hash.update(text.len().to_le_bytes());

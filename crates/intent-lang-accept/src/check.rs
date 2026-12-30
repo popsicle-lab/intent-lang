@@ -110,6 +110,20 @@ pub fn check_binding(prog: &Program, binding: &Binding, strict: bool) -> Binding
         message,
     };
 
+    if let Some(e) = &binding.environment {
+        for (key, template) in [("disconnect", &e.disconnect), ("reconnect", &e.reconnect)] {
+            for p in template.iter().flat_map(|t| placeholders(t)) {
+                if !(p == "channel" || world && p == "world") {
+                    findings.push(error(
+                        "B0003",
+                        format!("environment.{key}"),
+                        format!("`{{{p}}}` is not available here; `{{channel}}` is"),
+                    ));
+                }
+            }
+        }
+    }
+
     for (name, op) in &binding.ops {
         let entry = format!("ops.{name}");
         match intents.get(name.as_str()) {

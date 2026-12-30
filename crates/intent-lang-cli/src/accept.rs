@@ -28,7 +28,7 @@ fn die(message: impl std::fmt::Display) -> ! {
 }
 
 /// `<file>.bind.toml`, the binding used when no `--binding` is given.
-fn default_binding(file: &Path) -> PathBuf {
+pub(crate) fn default_binding(file: &Path) -> PathBuf {
     let mut p = file.to_path_buf();
     let name = p
         .file_name()

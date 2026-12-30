@@ -14,13 +14,15 @@ use intent_lang_syntax::ast::BinOp;
 use serde::Deserialize;
 
 use super::{
-    binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, snapshot_var,
-    target_dir, violation, CaseCx, Lang, RunError, RunRequest, OBSERVED_ENV,
+    binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, replay_call,
+    replay_read, snapshot_var, target_dir, violation, CaseCx, Lang, RunError, RunRequest,
+    OBSERVED_ENV,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{
     Case, Expect, GenError, GenRequest, InitValue, Lit, TExpr, Untranslatable, ValueTy,
 };
+use crate::replay::{Read, ReplayPlan, Var};
 use crate::report::TestResult;
 
 pub(crate) struct Go;
@@ -82,6 +84,11 @@ fn ite_name(stem: &str) -> String {
 }
 
 /// Like [`ite_name`].
+fn record_name(stem: &str) -> String {
+    format!("intentReplayRecord_{stem}")
+}
+
+/// Like [`ite_name`].
 fn observe_name(stem: &str) -> String {
     format!("intentAcceptObserve_{stem}")
 }
@@ -135,6 +142,19 @@ fn snapshot(cx: &CaseCx, prefix: &str) -> Vec<String> {
     out
 }
 
+fn fixture(b: &Binding) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(f) = &b.fixture {
+        lines.push(format!("world := {}", f.setup));
+        lines.push("_ = world".to_string());
+        if let Some(teardown) = &f.teardown {
+            let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
+            lines.push(format!("t.Cleanup(func() {{ {td} }})"));
+        }
+    }
+    lines
+}
+
 impl Lang for Go {
     fn test_name(&self, base: &str) -> String {
         format!("TestAccept_{base}")
@@ -151,14 +171,7 @@ impl Lang for Go {
         let b = cx.binding;
         let ite = ite_name(&binding_stem(Path::new(&b.meta.intent_file)));
         let mut lines = vec![format!("// {}", case.comment)];
-        if let Some(f) = &b.fixture {
-            lines.push(format!("world := {}", f.setup));
-            lines.push("_ = world".to_string());
-            if let Some(teardown) = &f.teardown {
-                let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
-                lines.push(format!("t.Cleanup(func() {{ {td} }})"));
-            }
-        }
+        lines.extend(fixture(b));
         for init in &case.inits {
             let value = init_expr(b, &init.value, &|l| lit(b, l))?;
             let var = ident(init.param);
@@ -240,10 +253,123 @@ impl Lang for Go {
         ))
     }
 
+    fn replay_path(&self, req: &GenRequest) -> PathBuf {
+        target_dir(req).join(format!("{}_replay_test.go", binding_stem(req.binding_file)))
+    }
+
+    fn render_replay(
+        &self,
+        b: &Binding,
+        name: &str,
+        plan: &ReplayPlan,
+    ) -> Result<String, Untranslatable> {
+        let vars = |vars: &[Var]| -> Result<Vec<String>, Untranslatable> {
+            let mut out = Vec::new();
+            for v in vars {
+                let value = init_expr(b, &v.value, &|l| lit(b, l))?;
+                let var = ident(&v.name);
+                out.push(match &v.value {
+                    InitValue::Scalar(Lit::Int(_)) => format!("{var} := int64({value})"),
+                    _ => format!("{var} := {value}"),
+                });
+                out.push(format!("_ = {var}"));
+            }
+            Ok(out)
+        };
+        let record = record_name(&binding_stem(Path::new(&b.meta.intent_file)));
+        let reads = |n: usize, reads: &[Read]| -> Result<Vec<String>, Untranslatable> {
+            let mut out = Vec::new();
+            for r in reads {
+                let value = replay_read(b, r, ident(&r.var));
+                let line = |shown: &str| {
+                    format!("{record}(\"value\", \"{n}\", {}, {shown})", quote(&r.path))
+                };
+                match &r.ty {
+                    ValueTy::Str => {
+                        out.push(line(&format!("fmt.Sprintf(\"\\\"%v\\\"\", {value})")));
+                    }
+                    ValueTy::Enum(e) => {
+                        out.push(format!("switch v := {value}; v {{"));
+                        for v in &r.variants {
+                            out.push(format!("case {}:", enum_from_binding(b, Some(e), v)?));
+                            out.push(format!("\t{}", line(&quote(v))));
+                        }
+                        out.push("default:".to_string());
+                        out.push(format!("\t{}", line("fmt.Sprint(v)")));
+                        out.push("}".to_string());
+                    }
+                    _ => out.push(line(&format!("fmt.Sprint({value})"))),
+                }
+            }
+            Ok(out)
+        };
+        let mut lines = fixture(b);
+        lines.extend(vars(&plan.objects)?);
+        lines.extend(reads(0, &plan.reads)?);
+        for s in &plan.steps {
+            let outcome = |what: &str| format!("{record}(\"outcome\", \"{}\", {what})", s.n);
+            lines.push(format!("// {}. {}", s.n, s.comment));
+            lines.extend(vars(&s.vars)?);
+            if let Some(c) = &s.call {
+                let call = replay_call(b, c, &ident);
+                match c.reject {
+                    None => {
+                        lines.push(call);
+                        lines.push(outcome("\"applied\""));
+                    }
+                    Some(RejectSignal::ErrorsIs { target }) => {
+                        lines.push(format!("if err := {call}; errors.Is(err, {target}) {{"));
+                        lines.push(format!("\t{}", outcome("\"rejected\"")));
+                        lines.push("} else if err != nil {".to_string());
+                        lines.push(format!("\t{}", outcome("err.Error()")));
+                        lines.push("\tt.Fatal(err)".to_string());
+                        lines.push("} else {".to_string());
+                        lines.push(format!("\t{}", outcome("\"applied\"")));
+                        lines.push("}".to_string());
+                    }
+                    Some(other) => {
+                        return Err(Untranslatable::new(format!(
+                            "reject_signal of the `{}` adapter",
+                            other.adapter()
+                        )))
+                    }
+                }
+            }
+            lines.extend(reads(s.n, &plan.reads)?);
+            lines.extend(reads(s.n, &s.reads)?);
+        }
+        lines.push(format!("{record}(\"end\")"));
+        Ok(format!(
+            "func {name}(t *testing.T) {{\n{}}}\n\n",
+            indent(&lines, 1, "\t")
+        ))
+    }
+
     fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError> {
         let dir = target_dir(req);
         let package = package_name(&dir).ok_or(GenError::GoPackage { dir })?;
         let stem = binding_stem(Path::new(&req.binding.meta.intent_file));
+        let record = record_name(&stem);
+        if cases.contains(&record) {
+            // Stands next to the acceptance tests, so it repeats none of
+            // their helpers.
+            return Ok(format!(
+                "// Code generated by `intent replay`. DO NOT EDIT.\n\n\
+                 package {package}\n\n\
+                 import (\n\t\"errors\"\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n\t\"testing\"\n)\n\n\
+                 var _ = errors.Is\nvar _ = fmt.Sprint\n\n\
+                 // {record} writes down what the replay saw; `intent replay` reads it.\n\
+                 func {record}(fields ...string) {{\n\
+                 \tpath := os.Getenv({})\n\
+                 \tif path == \"\" {{\n\t\treturn\n\t}}\n\
+                 \tf, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)\n\
+                 \tif err != nil {{\n\t\treturn\n\t}}\n\
+                 \tdefer f.Close()\n\
+                 \tline := strings.ReplaceAll(strings.Join(fields, \"\\t\"), \"\\n\", \"\\\\n\")\n\
+                 \tf.WriteString(line + \"\\n\")\n}}\n\n{cases}",
+                quote(OBSERVED_ENV)
+            ));
+        }
         let (ite, observe) = (ite_name(&stem), observe_name(&stem));
         let (imports, observe) = if cases.contains(&observe) {
             (

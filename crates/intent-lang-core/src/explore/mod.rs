@@ -38,6 +38,8 @@ pub struct Exploration {
     pub without: Vec<String>,
     /// Intents of the file that take no part.
     pub not_modeled: Vec<String>,
+    /// Object → type.
+    pub objects: BTreeMap<String, String>,
     pub properties: Vec<PropertyResult>,
     /// The shortest one per rule.
     pub counterexamples: Vec<Counterexample>,
@@ -221,6 +223,11 @@ pub fn explore(prog: &Program, config: &Config, without: &[String]) -> Explorati
         faults_off: Vec::new(),
         without: without.to_vec(),
         not_modeled: Vec::new(),
+        objects: config
+            .objects
+            .iter()
+            .map(|(name, o)| (name.clone(), o.ty.clone()))
+            .collect(),
         properties: Vec::new(),
         counterexamples: Vec::new(),
         stats: Stats::default(),
@@ -290,6 +297,20 @@ pub fn explore(prog: &Program, config: &Config, without: &[String]) -> Explorati
         }
     }
     out
+}
+
+/// Does safety rule `rule` hold on observed values? `binding` says which
+/// object each of its parameters is; `before` and `after` map
+/// `object.field` to values written as reports write them.
+pub fn judge(
+    prog: &Program,
+    objects: &BTreeMap<String, String>,
+    rule: &str,
+    binding: &BTreeMap<String, String>,
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> Result<bool, Unsupported> {
+    model::Rule::new(prog, objects, rule, binding)?.holds(before, after)
 }
 
 impl Search<'_> {

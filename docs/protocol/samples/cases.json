@@ -45,6 +45,10 @@
     { "name": "explore/exhausted", "args": ["explore", "examples/explore/estop/estop.intent", "--config", "docs/protocol/samples/explore/exhausted.explore.toml"], "exit": 2,
       "meaning": "状态数到了上限，搜索没有做完：`resource-exhausted`，不是没有找到" },
     { "name": "explore/unsupported", "args": ["explore", "docs/protocol/samples/explore/unsupported/level.intent"], "exit": 2,
-      "meaning": "操作的结果没有写清楚，推演不了：`unsupported`，`reason` 写明缺什么" }
+      "meaning": "操作的结果没有写清楚，推演不了：`unsupported`，`reason` 写明缺什么" },
+    { "name": "replay/reproduced", "args": ["replay", "docs/protocol/samples/output/explore/violated.json", "--out", "{out}"], "env": {"ESTOP_DEMO_BUGGY": "1"}, "exit": 1,
+      "meaning": "有缺陷的实现走完 `explore/violated` 的轨迹，规则被违反：`reproduced`，每一步都有实现的观察值" },
+    { "name": "replay/not-reproduced", "args": ["replay", "docs/protocol/samples/output/explore/violated.json", "--out", "{out}"], "exit": 0,
+      "meaning": "修好的实现拒绝了迟到的解除：规则成立，`first_divergence` 指出它在哪一步和轨迹分开" }
   ]
 }

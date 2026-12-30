@@ -31,6 +31,9 @@ pub struct Binding {
     /// live object. Undeclared state = unobservable → manual item (D7).
     #[serde(default)]
     pub state: BTreeMap<String, StateBinding>,
+    /// How to break and restore a connection, for `intent replay`.
+    #[serde(default)]
+    pub environment: Option<Environment>,
     /// Intent name → operation binding.
     #[serde(default)]
     pub ops: BTreeMap<String, OpBinding>,
@@ -100,6 +103,18 @@ pub struct Fixture {
     pub teardown: Option<String>,
     #[serde(default, rename = "async")]
     pub is_async: bool,
+}
+
+/// Faults a replay cannot produce by itself. It decides which message arrives
+/// when; a broken connection the implementation has to be told of. `{channel}`
+/// is the channel's name.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    #[serde(default)]
+    pub disconnect: Option<String>,
+    #[serde(default)]
+    pub reconnect: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
