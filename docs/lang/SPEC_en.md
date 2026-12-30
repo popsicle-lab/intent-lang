@@ -221,6 +221,27 @@ to `Transfer(a: Account, b: Account)` but leaves `b` unconstrained. If a name
 matches and the rule is missing only because the intent lacks another required
 parameter, the checker does not report a naming problem.
 
+### 4.1 Operations a rule is not attached to
+
+A rule is attached only to intents of its own file that use its parameter names.
+Operations in other files, or with other names, change the same kind of object
+without being covered by the proof. `intent check` reports on them separately,
+matching objects by the declared **type** of a parameter and changes by
+`modifies`:
+
+- An operation that modifies no field the rule mentions is never reported.
+- The solver judges the rule with the operation's parameters filled in. If it is
+  kept, nothing is reported. `S0015` means that from some state every allowed
+  outcome breaks it; `S0016` that some outcome does.
+- `S0014` applies where the rule is proved but the operation may change a field
+  it depends on without saying to what. Clearing a device shadow may also clear
+  an emergency stop: the rule "stopped implies still" survives, the stop does not.
+- If the rule also mentions an object the operation does not have, it cannot be
+  judged. This is recorded only as a `safety_concerns` entry in the JSON output.
+- `@asis` operations are not judged.
+
+---
+
 ## 5. Theorems
 
 A theorem states a property for the SMT solver to prove.
@@ -468,6 +489,9 @@ hold together or that a running system stays within the graph.
 | `S0007` | An intent unconditionally asserts mutually exclusive next states, the structural counterpart of `V0020`. | **Error** |
 | `S0008` | A declared lifecycle has multiple entry edges. | Warning |
 | `S0010` | An intent parameter has a type used by a safety rule but a different name from all its parameters of that type (Section 4). | Warning |
+| `S0014` | An operation may modify a field a safety rule depends on (it is in `modifies`), and no `ensure` says to what (Section 4.1). | Warning, also with `--strict` |
+| `S0015` | An operation breaks a safety rule that is not attached to it. Comes with an example (Section 4.1). | Warning |
+| `S0016` | An operation may break such a rule because its clauses do not rule it out, or that could not be decided. | Warning, also with `--strict`; or info |
 
 `intent check --strict` promotes all warnings in this table to errors. Only
 `S0004` and `S0007` are unambiguous defects by default. Creation might happen

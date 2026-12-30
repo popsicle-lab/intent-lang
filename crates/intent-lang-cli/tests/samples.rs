@@ -84,15 +84,16 @@ fn samples_are_what_the_commands_print() {
             "{name} is not in README.md"
         );
         let file = dir.join("output").join(format!("{name}.json"));
-        if update {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, printed).unwrap();
-            continue;
-        }
         let expected = std::fs::read_to_string(&file)
             .ok()
             .map(|t| serde_json::from_str(&t).unwrap());
-        if expected.map(without_tool) != Some(without_tool(actual)) {
+        if expected.map(without_tool) == Some(without_tool(actual)) {
+            continue;
+        }
+        if update {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, printed).unwrap();
+        } else {
             stale.push(name.to_string());
         }
     }

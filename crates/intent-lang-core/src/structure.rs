@@ -36,6 +36,7 @@ use intent_lang_syntax::structure::{
 };
 
 use crate::lifecycle::{machines_of, Basis, Machine, TransitionKind};
+use crate::safety::SafetyConcern;
 use crate::{DiagLevel, Diagnostic};
 
 /// Summary of the structural checks, for `--format json` telemetry.
@@ -44,6 +45,9 @@ pub struct StructureSummary {
     pub unclaimed_intents: Vec<String>,
     pub unclaimed_safeties: Vec<String>,
     pub intents_without_example: Vec<String>,
+    /// See [`crate::safety`]; over the whole program when a directory is
+    /// checked.
+    pub safety_concerns: Vec<SafetyConcern>,
     #[serde(flatten)]
     pub lifecycle: LifecycleSummary,
 }

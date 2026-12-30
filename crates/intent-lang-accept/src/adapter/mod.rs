@@ -17,7 +17,7 @@ use crate::binding::{fill_template, Adapter, Binding, OpBinding};
 use crate::codegen::{
     slug, Case, GenError, GenRequest, InitValue, Lit, Manifest, StatePath, Untranslatable,
 };
-use crate::report::TestResult;
+use crate::report::{Observed, TestResult};
 
 /// What a case renderer may read besides the case itself.
 pub(crate) struct CaseCx<'a> {
@@ -49,6 +49,8 @@ pub(crate) fn lang(adapter: Adapter) -> &'static dyn Lang {
 pub(crate) struct RunRequest<'a> {
     pub test_file: &'a Path,
     pub out_dir: &'a Path,
+    /// Value of [`OBSERVED_ENV`] for the run.
+    pub observed: &'a Path,
     pub test_names: Vec<&'a str>,
 }
 
@@ -102,15 +104,47 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// Names the file generated tests append their observations to, one
+/// `test<TAB>clause<TAB>branch<TAB>1|0` per line. Unset when a developer runs
+/// the generated tests directly; then nothing is recorded.
+pub(crate) const OBSERVED_ENV: &str = "INTENT_ACCEPT_OBSERVED";
+
 /// Run the tests `manifest` lists, with the runner of its adapter. Test
 /// failures are results; `Err` means no trustworthy result exists.
 pub fn run_tests(manifest: &Manifest, out_dir: &Path) -> Result<Vec<TestResult>, RunError> {
     let test_file = PathBuf::from(&manifest.test_file);
-    lang(manifest.adapter).run(&RunRequest {
+    let observed = out_dir
+        .canonicalize()
+        .map_err(|source| RunError::Resolve {
+            path: out_dir.to_path_buf(),
+            source,
+        })?
+        .join("observed.tsv");
+    // Left over from an earlier run; there may be none.
+    let _ = std::fs::remove_file(&observed);
+    let mut results = lang(manifest.adapter).run(&RunRequest {
         test_file: &test_file,
         out_dir,
+        observed: &observed,
         test_names: manifest.tests.iter().map(|t| t.name.as_str()).collect(),
-    })
+    })?;
+    let text = std::fs::read_to_string(&observed).unwrap_or_default();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [test, clause, branch, held] = fields[..] else {
+            continue;
+        };
+        let (Some(r), Ok(branch)) = (results.iter_mut().find(|r| r.name == test), branch.parse())
+        else {
+            continue;
+        };
+        r.observed.push(Observed {
+            clause_id: clause.to_string(),
+            branch,
+            held: held == "1",
+        });
+    }
+    Ok(results)
 }
 
 // ── Helpers shared by the renderers ───────────────────────────

@@ -47,7 +47,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "2097db9"
+    "commit": "4442fa2"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -63,6 +63,7 @@
         "unclaimed_intents": [],
         "unclaimed_safeties": [],
         "intents_without_example": [],
+        "safety_concerns": [],
         "lifecycles": [],
         "states_unreachable": [],
         "lifecycles_without_creation": [],
@@ -111,6 +112,7 @@
         "intents_without_example": [
           "CreateProduct"
         ],
+        "safety_concerns": [],
         "lifecycles": [],
         "states_unreachable": [],
         "lifecycles_without_creation": [],
@@ -151,6 +153,7 @@
       "capabilities_without_goal": [],
       "capabilities_with_guardrails_only": [],
       "goals_without_capability": [],
+      "safety_concerns": [],
       "lifecycles": [
         "ProductStatus"
       ],
@@ -191,9 +194,20 @@
 | `files[].results[].counterexample` | `failed` 的 intent / theorem 的反例，每条状态路径一项 `{path, pre, post}`（按路径排序）；`pre` / `post` 是操作前 / 后的值，求解器没约束到的一侧为 `null`（标量入参没有 `post`）。其余结果为 `null` |
 | `files[].structure` | 文件级结构检查的汇总；类型检查失败时没有这一段 |
 | `files[].ok` | 这个文件没有错误级诊断，且所有结果都是 `verified`、`skipped` 或 `asis-skipped`；`--strict` 下 `skipped` 也算不通过（跳过的定理没有被证明） |
-| `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`）、`product`（产品名，没有或多于一个时为 `null`）、`unknown_capabilities`（`W0015`）、`capabilities_without_goal`（`S0011`）、`capabilities_with_guardrails_only`（`S0012`）、`goals_without_capability`（`S0013`） |
+| `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`）、`product`（产品名，没有或多于一个时为 `null`）、`unknown_capabilities`（`W0015`）、`capabilities_without_goal`（`S0011`）、`capabilities_with_guardrails_only`（`S0012`）、`goals_without_capability`（`S0013`）、`safety_concerns[]`（见下） |
 | `summary` | 按 `status` 计数，外加错误级与警告级诊断的条数 |
 | `ok` | 所有文件 `ok`，且 `program.diagnostics` 里没有错误级诊断。为 `false` 时退出码 1 |
+
+`safety_concerns[]`（给目录时在 `program.structure`，给文件时在 `files[].structure`）是可能破坏安全规则、又不在证明范围内的操作：`intent`、`rule`（`<Safety>/invariant[i]`）、`fields`（规则依赖、操作可能改动的字段）、`undescribed`（其中没有 `ensure` 说改成什么的）、`outcome`：
+
+| `outcome` | 含义 | 诊断 |
+|---|---|---|
+| `undescribed` | 规则保得住，但依赖的字段改成什么没有说 | `S0014` 警告 |
+| `may-violate` | 操作允许的结果里有的违反规则，`example` 是一个 | `S0016` 警告 |
+| `violates` | 从 `example` 的前状态出发，任何允许的结果都违反规则 | `S0015` 警告，`--strict` 下错误 |
+| `undetermined` | 判断不了，`reason` 写明原因；`unmatched` 非空时是规则还涉及操作没有的对象，这种只在这里列出，不出诊断 | `S0016` 提示 |
+
+没有列出的操作，是不改动规则涉及的字段，或已经证明保得住。
 
 `self-contradictory`（`V0020`）：intent 的子句不可满足，任何“verified”都是空洞的。`kind = "example"` 的 `failed`（`V0021`）：例子的具体值与公式矛盾。
 
@@ -1224,7 +1238,7 @@
 
 `adapter` 是 `python-pytest`、`go-test` 或 `rust-cargo`；`test_file` 是生成的测试文件（Python 写在 `<目录>/<绑定名>/`，Go 写进绑定 `meta.target` 指向的包目录，Rust 写进 crate 的 `tests/`）；`tests[].name` 是测试运行器报告的名字；`binding_name` 取绑定的 `meta.name`，没写时是绑定文件名。
 
-`conditions[]` 列出每条机器检查的带条件子句（`A ==> B`）。`branches[]` 是条件成立的每一种方式，条件里每个 `||` 的两边各一种；`tests` 是初始状态让它成立的测试，`tests_apart` 是其中该子句的其它方式都不成立的测试（需求不允许单独成立时不作要求），`undetermined_tests` 是从初始状态看不出的测试（条件用到操作之后的值，或 `construct` 没有设置的字段）。`reach` 为 `reachable`、`unreachable`（满足所有 `require` 时条件不可能成立）、`contradictory`（条件成立时各子句的要求互相矛盾）或 `unknown`，后三种有 `reason`。
+`conditions[]` 列出每条机器检查的带条件子句（`A ==> B`）。`branches[]` 是条件成立的每一种方式，条件里每个 `||` 的两边各一种；`tests` 是初始状态让它成立的测试，`tests_apart` 是其中该子句的其它方式都不成立的测试（需求不允许单独成立时不作要求），`undetermined_tests` 是从初始状态看不出的测试（条件用到操作之后的值，或 `construct` 没有设置的字段）：这些测试运行时把条件成没成立记下来，`accept run` 据此统计。`apart_from` 是需求允许在它成立时不成立的其它方式（下标）。`manual_items[].gap` 是原因代码，取值见 `intent.acceptance_report`；`intents_without_example` 是没写例子的 intent（`@asis` 除外）。`reach` 为 `reachable`、`unreachable`（满足所有 `require` 时条件不可能成立）、`contradictory`（条件成立时各子句的要求互相矛盾）或 `unknown`，后三种有 `reason`。
 
 ```json
 {
@@ -1233,7 +1247,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "9269edf"
+    "commit": "4442fa2"
   },
   "intent_file": "examples/acceptance/retention/retention.intent",
   "binding_file": "examples/acceptance/retention/retention.intent.bind.toml",
@@ -1261,6 +1275,7 @@
         {
           "condition": "((b.expired && (b.pinned == false)) && (b.failed == false))",
           "reach": "reachable",
+          "apart_from": [],
           "tests": [
             "test_Reclaim__example_0_____"
           ],
@@ -1276,7 +1291,8 @@
     "到期的备份要清理，被钉住或校验失败的绝不能删": [
       "Reclaim/fresh"
     ]
-  }
+  },
+  "intents_without_example": []
 }
 ```
 
@@ -1296,7 +1312,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "9269edf"
+    "commit": "4442fa2"
   },
   "file": "examples/acceptance/retention/retention.intent",
   "sources": [
@@ -1306,7 +1322,7 @@
       "file": "examples/acceptance/retention/retention.intent.bind.toml",
       "adapter": "python-pytest",
       "tests_run": 4,
-      "machine_clauses": 5,
+      "machine_clauses": 6,
       "manual_items": 0
     },
     {
@@ -1322,6 +1338,7 @@
     {
       "id": "Reclaim/due",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -1337,6 +1354,7 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -1347,9 +1365,9 @@
     {
       "name": "到期的备份要清理，被钉住或校验失败的绝不能删",
       "machine": {
-        "passed": 3,
+        "passed": 4,
         "failed": 0,
-        "total": 3
+        "total": 4
       },
       "manual": {
         "confirmed": 0,
@@ -1358,7 +1376,7 @@
     }
   ],
   "summary": {
-    "passed": 5,
+    "passed": 6,
     "failed": 0,
     "unexercised": 0,
     "blocked": 0,
@@ -1366,17 +1384,19 @@
     "manual_pending": 0,
     "tests_run": 4,
     "conditions": {
-      "clauses": 3,
+      "clauses": 4,
       "clauses_unexercised": 0,
       "clauses_undetermined": 0,
-      "branches": 4,
-      "branches_exercised": 4,
+      "branches": 5,
+      "branches_exercised": 5,
       "branches_unexercised": 0,
       "branches_unreachable": 0,
       "branches_contradictory": 0,
       "branches_undetermined": 0,
       "tests_added": 2
-    }
+    },
+    "gaps": {},
+    "intents_without_example": []
   },
   "gate": {
     "mode": "strict",
@@ -1390,7 +1410,7 @@
 
 `clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源失败即 `failed`；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `unexercised`、`blocked`、`skipped`、`manual-pending`。`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
 
-`scenarios` 是求值过这条子句的场景数；`exercised` 是其中子句的条件成立的场景数，没有条件的子句等于 `scenarios`。条件不成立时 `A ==> B` 自动为真，这样的场景什么也没检查到。没有场景确定成立、又有场景看不出时（条件用到操作之后的值）`exercised` 为 `null`，状态仍按场景结果给出，`summary.conditions.clauses_undetermined` 计数。外部覆盖的用例一律算行使过。
+`scenarios` 是求值过这条子句的场景数；`exercised` 是其中子句的条件成立的场景数，没有条件的子句等于 `scenarios`。条件不成立时 `A ==> B` 自动为真，这样的场景什么也没检查到。条件用到操作之后的值时，由测试在运行中记录成没成立。没有场景确定成立、又有场景没留下记录时 `exercised` 为 `null`，状态仍按场景结果给出，`gap` 为 `condition-unknown`，`summary.conditions.clauses_undetermined` 计数。外部覆盖的用例一律算行使过。
 
 | `clauses[].status` | 含义 | 算作通过 |
 |---|---|---|
@@ -1409,9 +1429,30 @@
 | `unexercised` | 没有场景 |
 | `unreachable` | 满足所有 `require` 时不可能成立，多半是需求写错了 |
 | `contradictory` | 它成立时各子句的要求互相矛盾 |
-| `undetermined` | 从初始状态看不出 |
+| `undetermined` | 从初始状态看不出，运行时也没有记录 |
 
 只要有一种方式行使过，子句就可以是 `passed`；其余方式看这里。`summary.conditions` 是合计：带条件的子句数（`clauses`）、从没行使过与看不出的子句数、各状态的方式数，以及为了让条件成立而生成的测试数（`tests_added`）。
+
+`gap` 说明为什么还不能说这条子句成立，确实成立时为 `null`。它决定下一步做什么；`reason` 是给人看的说明，措辞会变。`summary.gaps` 是各代码的条数，要不要因此拦下由项目决定。
+
+| `gap` | 含义 | 出路 |
+|---|---|---|
+| `violated` | 实现违反了它 | 修实现 |
+| `no-binding` | 绑定里没有这个操作 | 写 `ops` |
+| `manual-by-decision` | 绑定用 `[manual.X]` 留给人工 | 人工确认 |
+| `not-observable` | 绑定读不到子句用到的状态，或没写拒绝长什么样 | 补 `state` / `reject_signal` |
+| `not-translatable` | 子句或它需要的值在测试语言里写不出来 | 手写测试，用 `--coverage` 并入 |
+| `quantified` | 带量词的子句不做机器检查 | 同上 |
+| `no-scenario` | 求不出测试的初始状态 | 写 `example` |
+| `not-run` | 生成的测试没有执行 | 查运行环境 |
+| `blocked` | 更早的断言先失败了 | 先修前面的失败 |
+| `skipped` | 只有被跳过的外部用例声称覆盖它 | 让用例真正跑起来 |
+| `condition-unexercised` | 条件在场景里从没成立 | 写一个让它成立的 `example` |
+| `condition-unreachable` | 满足所有 `require` 时条件不可能成立 | 多半是需求写错了 |
+| `condition-contradictory` | 条件成立时各子句的要求互相矛盾 | 改需求 |
+| `condition-unknown` | 不知道条件成没成立、能不能成立 | 手写测试 |
+
+`summary.intents_without_example` 列出需求里没有写 `example` 的 intent。这是规格的缺口，不是子句的结论：它们的子句仍可能由求解出的场景检查过。
 
 特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 

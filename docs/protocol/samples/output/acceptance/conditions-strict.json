@@ -4,7 +4,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "2097db9"
+    "commit": "4442fa2"
   },
   "file": "docs/protocol/samples/acceptance/conditions/orders.intent",
   "sources": [
@@ -22,15 +22,15 @@
     {
       "id": "Cancel/afterwards",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
-      "exercised": null,
+      "exercised": 3,
       "condition": {
         "branches": [
           {
             "condition": "o.cancelled'",
-            "status": "undetermined",
-            "exercised": 0,
-            "reason": "depends on the state after the operation, which the initial state does not decide"
+            "status": "exercised",
+            "exercised": 3
           }
         ]
       },
@@ -38,8 +38,9 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
-          "exercised": null
+          "exercised": 3
         }
       ]
     },
@@ -47,6 +48,7 @@
       "id": "Cancel/disagree",
       "status": "unexercised",
       "reason": "the clauses ask for incompatible outcomes whenever the condition holds",
+      "gap": "condition-contradictory",
       "scenarios": 4,
       "exercised": 0,
       "condition": {
@@ -63,6 +65,7 @@
         {
           "source": "python",
           "status": "unexercised",
+          "gap": "condition-contradictory",
           "scenarios": 4,
           "exercised": 0,
           "reason": "the clauses ask for incompatible outcomes whenever the condition holds"
@@ -72,12 +75,14 @@
     {
       "id": "Cancel/frame",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
       "exercised": 4,
       "sources": [
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
           "exercised": 4
         }
@@ -87,6 +92,7 @@
       "id": "Cancel/impossible",
       "status": "unexercised",
       "reason": "the condition can never hold when every require holds",
+      "gap": "condition-unreachable",
       "scenarios": 4,
       "exercised": 0,
       "condition": {
@@ -103,6 +109,7 @@
         {
           "source": "python",
           "status": "unexercised",
+          "gap": "condition-unreachable",
           "scenarios": 4,
           "exercised": 0,
           "reason": "the condition can never hold when every require holds"
@@ -112,6 +119,7 @@
     {
       "id": "Cancel/kept",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -127,6 +135,7 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -135,6 +144,7 @@
     {
       "id": "Cancel/one_branch",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -156,6 +166,7 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -164,6 +175,7 @@
     {
       "id": "Cancel/unshipped",
       "status": "passed",
+      "gap": null,
       "scenarios": 4,
       "exercised": 3,
       "condition": {
@@ -184,6 +196,7 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 4,
           "exercised": 3
         }
@@ -202,15 +215,22 @@
     "conditions": {
       "clauses": 6,
       "clauses_unexercised": 2,
-      "clauses_undetermined": 1,
+      "clauses_undetermined": 0,
       "branches": 8,
-      "branches_exercised": 4,
+      "branches_exercised": 5,
       "branches_unexercised": 0,
       "branches_unreachable": 2,
       "branches_contradictory": 1,
-      "branches_undetermined": 1,
+      "branches_undetermined": 0,
       "tests_added": 2
-    }
+    },
+    "gaps": {
+      "condition-unreachable": 1,
+      "condition-contradictory": 1
+    },
+    "intents_without_example": [
+      "Cancel"
+    ]
   },
   "gate": {
     "mode": "strict",

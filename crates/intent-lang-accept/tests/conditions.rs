@@ -5,11 +5,11 @@
 use std::path::Path;
 
 use intent_lang_accept::binding::Binding;
-use intent_lang_accept::codegen::{generate, GenOutput, GenRequest};
+use intent_lang_accept::codegen::{generate, Gap, GenOutput, GenRequest};
 use intent_lang_accept::coverage::{CoverageFormat, CoverageResult, ExternalCoverage};
 use intent_lang_accept::report::{
     build_report, AcceptanceReport, BindingRun, BranchStatus, ClauseResult, ClauseStatus, Expect,
-    GateMode, Outcome, TestResult, Verdict,
+    GateMode, Observed, Outcome, TestResult, Verdict,
 };
 
 const BINDING: &str = r#"
@@ -64,6 +64,7 @@ fn report(
         .map(|t| TestResult {
             name: t.name.clone(),
             failure: fails(&t.name),
+            observed: Vec::new(),
         })
         .collect();
     let runs = [BindingRun {
@@ -167,17 +168,168 @@ fn a_condition_under_which_the_clauses_disagree_is_contradictory() {
     assert_eq!(clause(&r, "Reclaim/due").status, ClauseStatus::Passed);
 }
 
+/// Whether `b.deleted'` held is only known once the operation ran: the test
+/// records it, and without a record the report says it does not know.
 #[test]
-fn a_condition_on_the_state_afterwards_is_undetermined_not_passed_silently() {
+fn a_condition_on_the_state_afterwards_is_judged_by_what_the_run_recorded() {
     let gen = generated(
         "  ensure small: b.deleted' == true ==> b.size < 100\n\
          \x20 require ok: b.size < 100",
     );
+    assert!(
+        gen.test_code.contains("intent_observe("),
+        "{}",
+        gen.test_code
+    );
+    let with = |held: Option<bool>| {
+        let results: Vec<TestResult> = gen
+            .manifest
+            .tests
+            .iter()
+            .map(|t| TestResult {
+                name: t.name.clone(),
+                failure: None,
+                observed: held
+                    .map(|held| Observed {
+                        clause_id: "Reclaim/small".to_string(),
+                        branch: 0,
+                        held,
+                    })
+                    .into_iter()
+                    .collect(),
+            })
+            .collect();
+        let runs = [BindingRun {
+            manifest: &gen.manifest,
+            results: &results,
+        }];
+        let r = build_report("b.intent", &runs, &[], GateMode::Strict, Expect::Pass);
+        let c = clause(&r, "Reclaim/small");
+        (
+            c.status,
+            c.gap,
+            c.exercised,
+            branch_statuses(c)[0],
+            r.gate.verdict,
+        )
+    };
+    let tests = gen.manifest.tests.len();
+    assert_eq!(
+        with(Some(true)),
+        (
+            ClauseStatus::Passed,
+            None,
+            Some(tests),
+            BranchStatus::Exercised,
+            Verdict::Pass
+        )
+    );
+    assert_eq!(
+        with(Some(false)),
+        (
+            ClauseStatus::Unexercised,
+            Some(Gap::ConditionUnexercised),
+            Some(0),
+            BranchStatus::Unexercised,
+            Verdict::Fail
+        )
+    );
+    assert_eq!(
+        with(None),
+        (
+            ClauseStatus::Passed,
+            Some(Gap::ConditionUnknown),
+            None,
+            BranchStatus::Undetermined,
+            Verdict::Pass
+        )
+    );
+}
+
+/// The gap says what is missing, whatever the wording of the reason.
+#[test]
+fn every_clause_without_a_verdict_has_a_gap() {
+    let gen = generated(
+        "  require small: b.size < 10\n\
+         \x20 ensure done: b.deleted' == true\n\
+         \x20 ensure huge: b.size > 100 ==> b.deleted' == true\n\
+         \x20 ensure all: forall n: Int, n + 1 > n",
+    );
+    // A quantified ensure keeps the solver from finding scenarios.
     let r = all_passed(&gen, GateMode::Strict);
-    let c = clause(&r, "Reclaim/small");
-    assert_eq!((c.status, c.exercised), (ClauseStatus::Passed, None));
-    assert_eq!(branch_statuses(c), vec![BranchStatus::Undetermined]);
-    assert_eq!(r.summary.conditions.clauses_undetermined, 1);
+    let gap = |id: &str| clause(&r, id).gap;
+    assert_eq!(gap("Reclaim/all"), Some(Gap::Quantified));
+    assert_eq!(gap("Reclaim/done"), Some(Gap::NoScenario));
+    assert_eq!(r.summary.intents_without_example, vec!["Reclaim"]);
+    let open: usize = r.summary.gaps.values().sum();
+    assert_eq!(open, r.clauses.len());
+
+    let gen = generated("  ensure done: b.deleted' == true");
+    let r = report(&gen, &[], GateMode::Strict, &|_| {
+        Some("clause Reclaim/done violated: x".to_string())
+    });
+    assert_eq!(clause(&r, "Reclaim/done").gap, Some(Gap::Violated));
+    let runs = [BindingRun {
+        manifest: &gen.manifest,
+        results: &[],
+    }];
+    let r = build_report("b.intent", &runs, &[], GateMode::Strict, Expect::Pass);
+    assert_eq!(clause(&r, "Reclaim/done").gap, Some(Gap::NotRun));
+}
+
+/// Two enums share `Unspecified`; the binding is asked for the name the
+/// requirements declare, not the internal one.
+#[test]
+fn shared_variant_names_reach_the_binding_as_declared() {
+    use intent_lang_core::program::{resolve_file, Loader};
+    let src = "enum Phase { Unspecified, Running }\nenum Layout { Unspecified, Flat }\n\
+               type Job { phase: Phase  layout: Layout }\n\
+               intent Start(j: Job) {\n\
+               \x20 require j.phase == Unspecified && j.layout == Layout.Unspecified\n\
+               \x20 ensure j.phase' == Running && j.layout' == Unspecified\n}";
+    let mut loader = Loader::new();
+    loader.insert_source(Path::new("j.intent"), src).unwrap();
+    let prog = resolve_file(&mut loader, Path::new("j.intent"))
+        .unwrap()
+        .program;
+    let binding: Binding = toml::from_str(
+        r#"
+        [meta]
+        intent_file = "j.intent"
+        adapter = "python-pytest"
+        target = "demo"
+        [types.Job]
+        construct = "demo.Job({phase}, {layout})"
+        [enums.Phase]
+        variant = "demo.Phase.{variant}"
+        [enums.Layout]
+        variant = "demo.Layout.{variant}"
+        [state."Job.phase"]
+        read = "{self}.phase"
+        [state."Job.layout"]
+        read = "{self}.layout"
+        [ops.Start]
+        call = "demo.start({j})"
+        "#,
+    )
+    .unwrap();
+    let gen = generate(&GenRequest {
+        prog: &prog,
+        binding: &binding,
+        intent_file: Path::new("Cargo.toml"),
+        binding_file: Path::new("Cargo.toml"),
+        out_dir: Path::new("intent-accept"),
+    })
+    .unwrap();
+    let code = &gen.test_code;
+    assert!(
+        code.contains("demo.Job(demo.Phase.Unspecified, demo.Layout.Unspecified)"),
+        "{code}"
+    );
+    assert!(
+        code.contains(r#"post["j.layout"] == demo.Layout.Unspecified"#),
+        "{code}"
+    );
 }
 
 /// A solver that gave up has not shown that the condition is impossible.

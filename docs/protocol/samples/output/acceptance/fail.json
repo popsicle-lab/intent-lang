@@ -4,7 +4,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "2097db9"
+    "commit": "4442fa2"
   },
   "file": "examples/acceptance/retention/retention.intent",
   "sources": [
@@ -14,7 +14,7 @@
       "file": "examples/acceptance/retention/retention.intent.bind.toml",
       "adapter": "python-pytest",
       "tests_run": 4,
-      "machine_clauses": 5,
+      "machine_clauses": 6,
       "manual_items": 0
     }
   ],
@@ -22,6 +22,7 @@
     {
       "id": "Reclaim/due",
       "status": "passed",
+      "gap": null,
       "scenarios": 2,
       "exercised": 1,
       "condition": {
@@ -37,6 +38,7 @@
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 2,
           "exercised": 1
         }
@@ -45,12 +47,14 @@
     {
       "id": "Reclaim/example[0]",
       "status": "passed",
+      "gap": null,
       "scenarios": 1,
       "exercised": 1,
       "sources": [
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 1,
           "exercised": 1
         }
@@ -61,6 +65,7 @@
       "status": "failed",
       "detail": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
       "scenario": "exercises Reclaim/failed_kept",
+      "gap": "violated",
       "scenarios": 3,
       "exercised": 1,
       "condition": {
@@ -76,6 +81,7 @@
         {
           "source": "python",
           "status": "failed",
+          "gap": "violated",
           "scenarios": 3,
           "exercised": 1,
           "detail": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
@@ -86,12 +92,14 @@
     {
       "id": "Reclaim/frame",
       "status": "passed",
+      "gap": null,
       "scenarios": 2,
       "exercised": 2,
       "sources": [
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 2,
           "exercised": 2
         }
@@ -102,6 +110,7 @@
       "status": "failed",
       "detail": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
       "scenario": "exercises Reclaim/kept case 2",
+      "gap": "violated",
       "scenarios": 3,
       "exercised": 2,
       "condition": {
@@ -122,10 +131,36 @@
         {
           "source": "python",
           "status": "failed",
+          "gap": "violated",
           "scenarios": 3,
           "exercised": 2,
           "detail": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
           "scenario": "exercises Reclaim/kept case 2"
+        }
+      ]
+    },
+    {
+      "id": "Reclaim/only_expired",
+      "status": "passed",
+      "gap": null,
+      "scenarios": 2,
+      "exercised": 1,
+      "condition": {
+        "branches": [
+          {
+            "condition": "b.deleted'",
+            "status": "exercised",
+            "exercised": 1
+          }
+        ]
+      },
+      "sources": [
+        {
+          "source": "python",
+          "status": "passed",
+          "gap": null,
+          "scenarios": 2,
+          "exercised": 1
         }
       ]
     }
@@ -134,9 +169,9 @@
     {
       "name": "到期的备份要清理，被钉住或校验失败的绝不能删",
       "machine": {
-        "passed": 1,
+        "passed": 2,
         "failed": 2,
-        "total": 3
+        "total": 4
       },
       "manual": {
         "confirmed": 0,
@@ -145,7 +180,7 @@
     }
   ],
   "summary": {
-    "passed": 3,
+    "passed": 4,
     "failed": 2,
     "unexercised": 0,
     "blocked": 0,
@@ -153,17 +188,21 @@
     "manual_pending": 0,
     "tests_run": 4,
     "conditions": {
-      "clauses": 3,
+      "clauses": 4,
       "clauses_unexercised": 0,
       "clauses_undetermined": 0,
-      "branches": 4,
-      "branches_exercised": 4,
+      "branches": 5,
+      "branches_exercised": 5,
       "branches_unexercised": 0,
       "branches_unreachable": 0,
       "branches_contradictory": 0,
       "branches_undetermined": 0,
       "tests_added": 2
-    }
+    },
+    "gaps": {
+      "violated": 2
+    },
+    "intents_without_example": []
   },
   "gate": {
     "mode": "strict",

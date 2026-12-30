@@ -25,6 +25,14 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   `summary.conditions` in `intent.acceptance_report`; `conditions[]` in `intent.acceptance_manifest`.
 - `intent diff` and `intent impact` accept two directories and compare them as programs: a declaration
   counts once however many files import it, and an operation moved to another file is `moved`.
+- Generated tests record whether a condition on the state afterwards (`x' ==> …`) held, in all three
+  adapters. Such clauses used to be reported as undetermined; now they count as exercised or fail the
+  strict gate as `unexercised`. Scenarios are solved for them too.
+- `gap` on every clause without a verdict, on manual items, and counted in `summary.gaps`: a code for
+  what is missing (`no-binding`, `not-observable`, `not-run`, `condition-unexercised`, …).
+  `summary.intents_without_example` lists the gap on the requirements' side.
+- `S0014`–`S0016` and `safety_concerns[]`: operations in other files or under other parameter names
+  that break a `safety` rule, may break it, or modify a field it depends on without saying to what.
 - `product "name" { summary: "…" capability "name": "…" }`: the product's name, summary and
   capabilities in presentation order, exported as `product` by `intent symbols`. Optional, at most one
   per program. `product`, `summary` and `capability` are not reserved words. Checks: `E0016`,
@@ -61,6 +69,7 @@ instead of `passed`, and the added scenarios find defects the old ones could not
 - Two enums of one program may share a variant name. Any use of it was an undefined variable
   (`E0003`), in one file or across imports, and bindings would have received the internal
   `Enum__Variant` name.
+- Clauses of an intent under `[manual.X]` report the reason given there, not a missing binding.
 - Lifecycle checks work per field of a type. Two types sharing an enum were one state machine, so a
   state reached by one counted as reached by the other.
 - Sources written as `x != A` or `!(…)` are read as the states they leave, not as no source.

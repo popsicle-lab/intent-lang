@@ -1255,6 +1255,7 @@ pub struct ProgramStructure {
     pub duplicate_names: Vec<String>,
     #[serde(flatten)]
     pub product: crate::product::ProductSummary,
+    pub safety_concerns: Vec<crate::safety::SafetyConcern>,
     #[serde(flatten)]
     pub lifecycle: crate::structure::LifecycleSummary,
 }
@@ -1267,6 +1268,8 @@ pub struct ProgramStructure {
 /// - `S0001` an intent / safety no goal of the program claims;
 /// - `E0016`, `W0015`, `S0011`–`S0013` the `product` declaration, see
 ///   [`crate::product::check_product`];
+/// - `S0014`–`S0016` operations that can break a safety rule, see
+///   [`crate::safety`];
 /// - `S0003`–`S0008` lifecycle checks per `@lifecycle` enum, over the
 ///   intents of every file that uses it.
 pub fn check_program_level(
@@ -1325,6 +1328,13 @@ pub fn check_program_level(
     summary.product = product;
     for (i, d) in found {
         push(&mut out, &files[i], d);
+    }
+
+    for (i, span, c) in crate::safety::check_safety(files) {
+        if let Some(d) = c.diagnostic(&span, strict) {
+            push(&mut out, &files[i], d);
+        }
+        summary.safety_concerns.push(c);
     }
 
     // Goals.

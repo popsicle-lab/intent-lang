@@ -228,7 +228,7 @@ fn check_file(
         return report;
     }
 
-    let (structure_diags, structure) = check_structure_with(
+    let (mut structure_diags, mut structure) = check_structure_with(
         prog,
         StructureOptions {
             strict: opts.strict,
@@ -237,6 +237,12 @@ fn check_file(
             own_from: r.imported_decls,
         },
     );
+    if !program_mode {
+        for (_, span, c) in intent_lang_core::safety::check_safety(std::slice::from_ref(r)) {
+            structure_diags.extend(c.diagnostic(&span, opts.strict));
+            structure.safety_concerns.push(c);
+        }
+    }
     if structure_diags.iter().any(|d| d.level == DiagLevel::Error) {
         report.ok = false;
     }

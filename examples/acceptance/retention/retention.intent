@@ -28,6 +28,8 @@ intent Reclaim(b: Backup) {
   ensure due:         (b.expired && b.pinned == false && b.failed == false) ==> b.deleted'
   ensure kept:        (b.expired == false || b.pinned) ==> b.deleted' == false
   ensure failed_kept: b.failed ==> b.deleted' == false
+  // 条件看的是执行之后的状态：测试运行时才知道成没成立，由测试记录下来
+  ensure only_expired: b.deleted' ==> b.expired
 }
 
 example Reclaim "到期就删" {

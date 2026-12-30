@@ -1,0 +1,27 @@
+import "./device.intent"
+
+type Report { value: Int }
+
+// 清空影子时可能把急停也清掉：modifies 里有它，却没有说改成什么
+intent ClearShadow(dev: Device) {
+  modifies dev.shadow, dev.estop, dev.motion
+  ensure dev.shadow' == 0
+  ensure dev.motion' == Still
+}
+
+// 急停中也能启动
+intent StartAction(dev: Device) {
+  modifies dev.motion
+  ensure dev.motion' == Moving
+}
+
+intent StartSafely(dev: Device) {
+  modifies dev.motion
+  require released: dev.estop == false else reject
+  ensure dev.motion' == Moving
+}
+
+intent ReadShadow(dev: Device, r: Report) {
+  modifies r.value
+  ensure r.value' == dev.shadow
+}

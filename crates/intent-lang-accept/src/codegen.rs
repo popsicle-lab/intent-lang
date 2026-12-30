@@ -18,6 +18,7 @@ use intent_lang_core::program::declared_variant;
 use intent_lang_core::vcgen::{intent_frame, invariant_goal};
 use intent_lang_core::witness::{program_witnesses, Reach, ScenarioWitness, WitnessKind};
 use intent_lang_syntax::ast::*;
+use intent_lang_syntax::structure::intents_without_example;
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::{lang, CaseCx};
@@ -45,6 +46,8 @@ pub struct Manifest {
     pub conditions: Vec<ConditionEntry>,
     /// goal name → clause IDs (via realized_by → intent clauses).
     pub goal_clauses: BTreeMap<String, Vec<String>>,
+    /// Intents the requirements give no `example` for (`@asis` excluded).
+    pub intents_without_example: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,12 +64,16 @@ pub struct BranchEntry {
     /// Why no state reaches the branch, or why that is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The other branches (by index) that the requirements allow to be false
+    /// while this one holds.
+    pub apart_from: Vec<usize>,
     /// Tests whose initial state makes the branch hold.
     pub tests: Vec<String>,
     /// Those of `tests` in which no other branch of the clause holds, unless
     /// the requirements make that impossible.
     pub tests_apart: Vec<String>,
-    /// Tests whose initial state does not tell whether the branch holds.
+    /// Tests whose initial state does not tell whether the branch holds; they
+    /// record it when they run.
     pub undetermined_tests: Vec<String>,
 }
 
@@ -95,7 +102,44 @@ pub struct TestEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManualItem {
     pub clause_id: String,
+    pub gap: Gap,
     pub reason: String,
+}
+
+/// Why a clause is not known to hold: what to do about it depends on this,
+/// not on the wording of the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Gap {
+    /// The implementation broke the clause.
+    Violated,
+    /// The operation has no `ops` entry in the binding.
+    NoBinding,
+    /// The binding leaves the operation to people (`[manual.X]`).
+    ManualByDecision,
+    /// The binding cannot read the state the clause speaks of, or does not
+    /// say what a rejection looks like.
+    NotObservable,
+    /// The clause or a value it needs has no form in the test language.
+    NotTranslatable,
+    /// Quantified clauses are not checked by tests.
+    Quantified,
+    /// No initial state for a test could be solved.
+    NoScenario,
+    /// A generated test for it was not executed.
+    NotRun,
+    /// An earlier assertion failed in every test that would check it.
+    Blocked,
+    /// Only skipped external tests claim it.
+    Skipped,
+    /// Its condition held in no test.
+    ConditionUnexercised,
+    /// The `require` clauses exclude its condition.
+    ConditionUnreachable,
+    /// The clauses contradict each other where its condition holds.
+    ConditionContradictory,
+    /// Whether its condition held, or can hold, is not known.
+    ConditionUnknown,
 }
 
 pub struct GenRequest<'a> {
@@ -145,11 +189,24 @@ impl std::error::Error for GenError {}
 
 /// Why one case or clause cannot be generated; it becomes a manual item.
 #[derive(Debug, Clone)]
-pub(crate) struct Untranslatable(pub String);
+pub(crate) struct Untranslatable {
+    pub reason: String,
+    pub gap: Gap,
+}
 
 impl Untranslatable {
     pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Untranslatable(reason.into())
+        Untranslatable {
+            reason: reason.into(),
+            gap: Gap::NotTranslatable,
+        }
+    }
+
+    fn unobservable(reason: impl Into<String>) -> Self {
+        Untranslatable {
+            reason: reason.into(),
+            gap: Gap::NotObservable,
+        }
     }
 }
 
@@ -316,6 +373,15 @@ pub(crate) struct Check {
     pub message: String,
 }
 
+/// A branch of a condition whose truth only the run shows. The test records
+/// it before its assertions.
+#[derive(Debug, Clone)]
+pub(crate) struct Observation {
+    pub clause_id: String,
+    pub branch: usize,
+    pub expr: TExpr,
+}
+
 pub(crate) enum InitValue<'a> {
     Struct {
         construct: &'a str,
@@ -344,6 +410,7 @@ pub(crate) struct Case<'a> {
     pub comment: String,
     pub inits: Vec<Init<'a>>,
     pub expect: Expect<'a>,
+    pub observations: Vec<Observation>,
     /// Drop the case when an earlier one starts from the same state.
     pub only_if_new: bool,
 }
@@ -549,7 +616,7 @@ impl<'a> IntentPlan<'a> {
                 if self.readable(&path) {
                     Ok(TExpr::Post(path))
                 } else {
-                    Err(Untranslatable::new(format!(
+                    Err(Untranslatable::unobservable(format!(
                         "state `{path}` not observable in binding"
                     )))
                 }
@@ -560,7 +627,7 @@ impl<'a> IntentPlan<'a> {
                 if self.readable(&path) {
                     Ok(TExpr::Pre(path))
                 } else {
-                    Err(Untranslatable::new(format!(
+                    Err(Untranslatable::unobservable(format!(
                         "state `{path}` not observable in binding"
                     )))
                 }
@@ -646,11 +713,16 @@ struct Sink {
 }
 
 impl Sink {
-    fn manual(&mut self, clause_ids: &[String], reason: &str) {
+    fn manual(&mut self, clause_ids: &[String], gap: Gap, reason: &str) {
         self.manual.extend(clause_ids.iter().map(|id| ManualItem {
             clause_id: id.clone(),
+            gap,
             reason: reason.to_string(),
         }));
+    }
+
+    fn untranslatable(&mut self, clause_ids: &[String], why: &Untranslatable) {
+        self.manual(clause_ids, why.gap, &why.reason);
     }
 }
 
@@ -679,10 +751,14 @@ pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
         let infos: Vec<&ClauseInfo> = index.iter().filter(|c| c.owner == intent.name).collect();
         let Some(op) = binding.ops.get(&intent.name) else {
             let ids: Vec<String> = infos.iter().map(|c| c.id.clone()).collect();
-            sink.manual(
-                &ids,
-                &format!("no ops.{} binding — operation not mapped", intent.name),
-            );
+            match binding.manual.get(&intent.name) {
+                Some(m) => sink.manual(&ids, Gap::ManualByDecision, &m.reason),
+                None => sink.manual(
+                    &ids,
+                    Gap::NoBinding,
+                    &format!("no ops.{} binding — operation not mapped", intent.name),
+                ),
+            }
             continue;
         };
 
@@ -737,6 +813,16 @@ pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
         }
     }
 
+    let asis: BTreeSet<&str> = prog
+        .declarations
+        .iter()
+        .filter_map(|d| match &d.node {
+            Declaration::Intent(i) if intent_lifecycle(i) == Lifecycle::AsIs => {
+                Some(i.name.as_str())
+            }
+            _ => None,
+        })
+        .collect();
     let test_path = lang.test_path(req);
     let test_code = lang.file(req, &sink.code)?;
     Ok(GenOutput {
@@ -752,6 +838,11 @@ pub fn generate(req: &GenRequest) -> Result<GenOutput, GenError> {
             machine_clause_ids: machine_ids,
             conditions: sink.conditions,
             goal_clauses,
+            intents_without_example: intents_without_example(prog)
+                .into_iter()
+                .map(|(name, _)| name)
+                .filter(|n| !asis.contains(n.as_str()))
+                .collect(),
         },
         test_path,
         test_code,
@@ -786,6 +877,7 @@ fn gen_intent(
         if info.executability == Executability::Manual {
             sink.manual(
                 std::slice::from_ref(&info.id),
+                Gap::Quantified,
                 "quantified clause — manual until `state` semantics land (D7)",
             );
             continue;
@@ -802,7 +894,7 @@ fn gen_intent(
                 expr,
                 message: info.text.clone(),
             }),
-            Err(Untranslatable(reason)) => sink.manual(std::slice::from_ref(&info.id), &reason),
+            Err(why) => sink.untranslatable(std::slice::from_ref(&info.id), &why),
         }
     }
     // D2 frame: readable paths outside the frame must be unchanged.
@@ -823,46 +915,52 @@ fn gen_intent(
 
     let mut conditions = planned_conditions(model, plan, witness, &checks);
     let mut applied: Vec<InitialState> = Vec::new();
-    let mut emit =
-        |sink: &mut Sink, base: String, scenario: String, case: Case, ids_on_failure: &[String]| {
-            let state = initial_state(&case.inits);
-            let applies = matches!(case.expect, Expect::Apply(_));
-            // An example or another witness already runs this very case.
-            if case.only_if_new && applied.contains(&state) {
-                return;
-            }
-            let name = lang.test_name(&base);
-            match lang.render_case(&cx, &name, &case) {
-                Ok(code) => {
-                    sink.code.push_str(&code);
-                    if applies {
-                        for c in &mut conditions {
-                            c.record(&name, &state);
-                        }
-                        applied.push(state);
+    let mut emit = |sink: &mut Sink,
+                    base: String,
+                    scenario: String,
+                    mut case: Case,
+                    ids_on_failure: &[String]| {
+        let state = initial_state(&case.inits);
+        let applies = matches!(case.expect, Expect::Apply(_));
+        // An example or another witness already runs this very case.
+        if case.only_if_new && applied.contains(&state) {
+            return;
+        }
+        let name = lang.test_name(&base);
+        if applies {
+            case.observations = conditions.iter().flat_map(|c| c.open(&state)).collect();
+        }
+        match lang.render_case(&cx, &name, &case) {
+            Ok(code) => {
+                sink.code.push_str(&code);
+                if applies {
+                    for c in &mut conditions {
+                        c.record(&name, &state);
                     }
-                    let (clause_ids, expect_reject) = match &case.expect {
-                        Expect::Apply(cs) => {
-                            let mut ids: Vec<String> = Vec::new();
-                            for c in cs {
-                                if !ids.contains(&c.clause_id) {
-                                    ids.push(c.clause_id.clone());
-                                }
-                            }
-                            (ids, false)
-                        }
-                        Expect::Reject { clause_id, .. } => (vec![clause_id.clone()], true),
-                    };
-                    sink.tests.push(TestEntry {
-                        name,
-                        scenario,
-                        clause_ids,
-                        expect_reject,
-                    });
+                    applied.push(state);
                 }
-                Err(Untranslatable(reason)) => sink.manual(ids_on_failure, &reason),
+                let (clause_ids, expect_reject) = match &case.expect {
+                    Expect::Apply(cs) => {
+                        let mut ids: Vec<String> = Vec::new();
+                        for c in cs {
+                            if !ids.contains(&c.clause_id) {
+                                ids.push(c.clause_id.clone());
+                            }
+                        }
+                        (ids, false)
+                    }
+                    Expect::Reject { clause_id, .. } => (vec![clause_id.clone()], true),
+                };
+                sink.tests.push(TestEntry {
+                    name,
+                    scenario,
+                    clause_ids,
+                    expect_reject,
+                });
             }
-        };
+            Err(why) => sink.untranslatable(ids_on_failure, &why),
+        }
+    };
 
     // D5/D8 data source order: example blocks first (human-picked
     // business values), then Z3 witnesses for boundary/negative.
@@ -882,7 +980,7 @@ fn gen_intent(
                 );
                 emit(sink, base, format!("example[{no}]"), case, ids);
             }
-            Err(Untranslatable(reason)) => sink.manual(ids, &reason),
+            Err(why) => sink.untranslatable(ids, &why),
         }
     }
 
@@ -897,8 +995,8 @@ fn gen_intent(
             let case = match witness_case(model, plan, binding, sc, &checks) {
                 Ok(Some(case)) => case,
                 Ok(None) => continue,
-                Err(Untranslatable(reason)) => {
-                    sink.manual(&sc.clause_ids, &reason);
+                Err(why) => {
+                    sink.untranslatable(&sc.clause_ids, &why);
                     continue;
                 }
             };
@@ -908,7 +1006,7 @@ fn gen_intent(
         for u in &w.unsolved {
             // Witness solving failures worth surfacing as manual items.
             if !u.starts_with("violates") || u.contains("unknown") {
-                sink.manual(&[format!("{}/witness", intent.name)], u);
+                sink.manual(&[format!("{}/witness", intent.name)], Gap::NoScenario, u);
             }
         }
     }
@@ -925,7 +1023,11 @@ fn gen_intent(
         .map(|c| c.clause_id.clone())
         .filter(|id| !covered.contains(id.as_str()))
         .collect();
-    sink.manual(&lost, "no generated test case could exercise this clause");
+    sink.manual(
+        &lost,
+        Gap::NoScenario,
+        "no generated test case could exercise this clause",
+    );
     sink.conditions
         .extend(conditions.into_iter().map(|c| c.entry));
 }
@@ -938,6 +1040,20 @@ struct PlannedCondition {
 }
 
 impl PlannedCondition {
+    /// The branches `state` does not decide.
+    fn open(&self, state: &InitialState) -> Vec<Observation> {
+        self.branches
+            .iter()
+            .enumerate()
+            .filter(|(_, (e, _))| e.holds(state).is_none())
+            .map(|(branch, (e, _))| Observation {
+                clause_id: self.entry.clause_id.clone(),
+                branch,
+                expr: e.clone(),
+            })
+            .collect()
+    }
+
     fn record(&mut self, test: &str, state: &InitialState) {
         let holds: Vec<Option<bool>> = self.branches.iter().map(|(e, _)| e.holds(state)).collect();
         for (k, branch) in self.entry.branches.iter_mut().enumerate() {
@@ -993,6 +1109,7 @@ fn planned_conditions(
                 condition: b.text.clone(),
                 reach,
                 reason,
+                apart_from: b.apart_from.clone(),
                 tests: Vec::new(),
                 tests_apart: Vec::new(),
                 undetermined_tests: Vec::new(),
@@ -1036,7 +1153,7 @@ fn example_case<'a>(
             continue;
         };
         let Some(sp) = plan.paths.iter().find(|p| p.path == path) else {
-            return Err(Untranslatable::new(format!(
+            return Err(Untranslatable::unobservable(format!(
                 "state `{path}` not observable in binding"
             )));
         };
@@ -1062,6 +1179,7 @@ fn example_case<'a>(
         ),
         inits,
         expect: Expect::Apply(all),
+        observations: Vec::new(),
         only_if_new: false,
     })
 }
@@ -1091,7 +1209,7 @@ fn witness_case<'a>(
                 )));
             };
             let Some(signal) = &plan.op.reject else {
-                return Err(Untranslatable::new(format!(
+                return Err(Untranslatable::unobservable(format!(
                     "clause has `else reject` but ops.{} declares no reject_signal",
                     plan.intent.name
                 )));
@@ -1116,6 +1234,7 @@ fn witness_case<'a>(
         comment,
         inits,
         expect,
+        observations: Vec::new(),
         only_if_new: sc.kind == WitnessKind::Condition,
     }))
 }

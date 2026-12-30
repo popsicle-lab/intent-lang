@@ -182,8 +182,12 @@ intent accept run <file>.intent --binding a.bind.toml --binding b.bind.toml --co
 - `unexercised`：没有场景。请需求方补一个让条件成立的 `example`，或用 `--coverage` 并入检查它的手写测试；
 - `unreachable`：满足所有 `require` 时条件不可能成立，多半是需求写错了；
 - `contradictory`：条件成立时各子句的要求互相矛盾，是需求的错误；
-- `undetermined`：条件用到操作之后的值（或绑定的 `construct` 没设置的字段），看不出成没成立。
-  能补 `construct` 就补，否则列给用户，不要当作已验证。
+- `undetermined`：测试没有留下条件成没成立的记录（条件用到操作之后的值时由测试运行时记录）。
+  重跑一次；仍然没有就列给用户，不要当作已验证。
+
+每条没有结论的子句都有 `gap`（原因代码），`summary.gaps` 是汇总：`not-observable` 补
+`state` / `reject_signal`，`no-binding` 写 `ops`，`not-translatable`、`quantified`、
+`condition-unknown` 写手写测试并入，`no-scenario`、`condition-unexercised` 请需求方补例子。
 
 需求的问题报告给用户，由写需求的会话修改，不要在本会话改 `.intent`。
 

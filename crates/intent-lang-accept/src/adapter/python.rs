@@ -9,7 +9,7 @@ use intent_lang_syntax::ast::BinOp;
 
 use super::{
     call_expr, canonical_dir, indent, init_expr, quote, read_expr, violation, CaseCx, Lang,
-    RunError, RunRequest,
+    RunError, RunRequest, OBSERVED_ENV,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{Case, Expect, GenError, GenRequest, Lit, TExpr, Untranslatable};
@@ -121,6 +121,15 @@ impl Lang for Python {
             Expect::Apply(checks) => {
                 body.push(call);
                 body.extend(snapshot(cx, "post"));
+                for o in &case.observations {
+                    body.push(format!(
+                        "intent_observe({}, {}, {}, {})",
+                        quote(name),
+                        quote(&o.clause_id),
+                        o.branch,
+                        expr(b, &o.expr)?
+                    ));
+                }
                 for c in checks {
                     body.push(format!(
                         "assert {}, {}",
@@ -226,6 +235,18 @@ impl Lang for Python {
             "import pytest\nimport {}\n\n",
             req.binding.meta.target
         ));
+        if cases.contains("intent_observe(") {
+            out.push_str(&format!(
+                "def intent_observe(test, clause, branch, held):\n    \
+                 # Whether a rule's condition held; `intent accept run` reads it.\n    \
+                 import os\n    \
+                 path = os.environ.get({})\n    \
+                 if path:\n        \
+                 with open(path, \"a\", encoding=\"utf-8\") as f:\n            \
+                 f.write(f\"{{test}}\\t{{clause}}\\t{{branch}}\\t{{int(bool(held))}}\\n\")\n\n\n",
+                quote(OBSERVED_ENV)
+            ));
+        }
         out.push_str(cases);
         Ok(out)
     }
@@ -250,6 +271,7 @@ impl Lang for Python {
             .arg("-p")
             .arg("no:cacheprovider")
             .current_dir(&out_dir)
+            .env(OBSERVED_ENV, run.observed)
             .output()
             .map_err(|source| RunError::Spawn {
                 program: "python3",
@@ -276,6 +298,7 @@ impl Lang for Python {
             .into_iter()
             .map(|c| TestResult {
                 name: c.name,
+                observed: Vec::new(),
                 failure: match c.outcome {
                     Outcome::Passed => None,
                     // Same message as the other adapters report.
