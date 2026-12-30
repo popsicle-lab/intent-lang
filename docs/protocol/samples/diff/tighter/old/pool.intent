@@ -1,0 +1,7 @@
+type Caller { orgAdmin: Bool  admin: Bool }
+type Pool { nodes: Int  frozen: Bool  audited: Bool }
+
+intent Resize(c: Caller, p: Pool, size: Int) {
+  require role: c.orgAdmin || c.admin else reject
+  ensure resized: p.nodes' == size
+}

@@ -1,0 +1,20 @@
+[meta]
+intent_file = "orders.intent"
+adapter = "python-pytest"
+target = "orders_demo"
+name = "python"
+
+[types.Order]
+construct = "orders_demo.Order({paid}, {shipped}, {vip}, {items}, {cancelled})"
+
+[state."Order.paid"]
+read = "{self}.paid"
+[state."Order.shipped"]
+read = "{self}.shipped"
+[state."Order.vip"]
+read = "{self}.vip"
+[state."Order.items"]
+read = "{self}.items"
+
+[ops.Cancel]
+call = "orders_demo.cancel({o})"

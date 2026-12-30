@@ -28,6 +28,7 @@ use intent_lang_syntax::ast::*;
 use serde::Serialize;
 
 use crate::analysis::expr_to_text;
+use crate::annotations::{goal_id, goal_mark};
 use crate::condition::{and, negate, rewrite};
 use crate::program::{normalize, ResolvedFile};
 use crate::smt::{solve_constraints_within, SatOutcome, SolverLimits, StateValue};
@@ -62,6 +63,8 @@ pub struct RenamedValue {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GoalChanges {
+    /// From `@id("…")`.
+    pub id: Option<String>,
     pub name: String,
     /// `capability` or `guardrail`, from the goal's annotation.
     pub kind: Option<String>,
@@ -529,8 +532,17 @@ fn index(version: &Version, old: bool) -> Index<'_> {
     out
 }
 
-/// Pair declarations of the same kind and name: within the same file first,
-/// then wherever the name is unique on both sides.
+/// What a declaration is recognized by across versions: its name, or a
+/// goal's `@id`.
+fn identity(d: &Declaration, name: &str) -> String {
+    match d {
+        Declaration::Goal(g) => goal_id(g).map_or_else(|| name.to_string(), |id| format!("@{id}")),
+        _ => name.to_string(),
+    }
+}
+
+/// Pair declarations of the same kind and identity: within the same file
+/// first, then wherever it is unique on both sides.
 fn pair(old: &[Decl], new: &[Decl]) -> (Vec<(usize, usize)>, Vec<usize>, Vec<usize>) {
     let mut left: Vec<usize> = (0..old.len()).collect();
     let mut right: Vec<usize> = (0..new.len()).collect();
@@ -538,7 +550,7 @@ fn pair(old: &[Decl], new: &[Decl]) -> (Vec<(usize, usize)>, Vec<usize>, Vec<usi
     for same_file in [true, false] {
         let key = |d: &Decl| {
             let file = same_file.then(|| d.file.clone());
-            (d.kind, d.name.to_string(), file)
+            (d.kind, identity(d.written, d.name), file)
         };
         let group = |ds: &[Decl], of: &[usize]| {
             let mut m: BTreeMap<_, Vec<usize>> = BTreeMap::new();
@@ -1496,9 +1508,8 @@ fn lines(d: &Declaration) -> Vec<String> {
             out.extend(g.rationale.iter().map(|t| format!("rationale: {t}")));
             out.extend(g.measure.iter().map(|t| format!("measure: {t}")));
             out.extend(g.stakeholder.iter().map(|t| format!("stakeholder: {t}")));
-            let (kind, group) = goal_group(g);
-            if let Some(kind) = kind {
-                out.push(format!("{kind}: {}", group.unwrap_or_default()));
+            if let Some(m) = goal_mark(g) {
+                out.push(format!("{}: {}", m.kind, m.group.unwrap_or_default()));
             }
             out
         }
@@ -1528,21 +1539,6 @@ fn lines(d: &Declaration) -> Vec<String> {
             ]
         }
     }
-}
-
-fn goal_group(g: &GoalDecl) -> (Option<String>, Option<String>) {
-    let marker = g
-        .annotations
-        .iter()
-        .find(|a| a.name == "capability" || a.name == "guardrail");
-    let group = marker.and_then(|a| match a.args.first() {
-        Some(AnnotationArg::Positional(e)) => match &e.node {
-            Expr::StringLit(s) => Some(s.clone()),
-            _ => Some(expr_to_text(e)),
-        },
-        _ => None,
-    });
-    (marker.map(|a| a.name.clone()), group)
 }
 
 /// `-` lines, then `+` lines, in declaration order.
@@ -1576,6 +1572,10 @@ pub fn diff(old: &Version, new: &Version, limits: &SolverLimits) -> DiffReport {
     for (o, n) in pairs {
         let (o, n) = (&old_index.decls[o], &new_index.decls[n]);
         let mut details = line_changes(&lines(o.written), &lines(n.written));
+        if o.name != n.name {
+            details.insert(0, format!("- name: {}", o.name));
+            details.insert(1, format!("+ name: {}", n.name));
+        }
         let mut comparison = None;
         if o.kind.is_operation() {
             let (on, nn) = (&old_index.names[o.names], &new_index.names[n.names]);
@@ -1681,7 +1681,11 @@ fn by_goal(old: &Index, new: &Index, changes: &mut [Change]) -> (Vec<GoalChanges
     let mut all: Vec<(&GoalDecl, BTreeSet<&str>)> = Vec::new();
     for g in goals(new).chain(goals(old)) {
         let realizers = g.realized_by.iter().map(String::as_str);
-        match all.iter_mut().find(|(seen, _)| seen.name == g.name) {
+        let same = |seen: &GoalDecl| match (goal_id(seen), goal_id(g)) {
+            (Some(a), Some(b)) => a == b,
+            _ => seen.name == g.name,
+        };
+        match all.iter_mut().find(|(seen, _)| same(seen)) {
             // An operation dropped from a goal still shows under it.
             Some((_, ops)) => ops.extend(realizers),
             None => all.push((g, realizers.collect())),
@@ -1701,8 +1705,9 @@ fn by_goal(old: &Index, new: &Index, changes: &mut [Change]) -> (Vec<GoalChanges
         if operations.is_empty() && change == GoalChange::Unchanged {
             continue;
         }
-        let (kind, group) = goal_group(g);
+        let (kind, group) = goal_mark(g).map_or((None, None), |m| (Some(m.kind), m.group));
         out.push(GoalChanges {
+            id: goal_id(g),
             name: g.name.clone(),
             kind,
             group,

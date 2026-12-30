@@ -1,0 +1,6 @@
+import "./concepts.intent"
+
+intent Send(i: Invoice) {
+  require i.status == Status.Draft
+  ensure i.status' == Sent
+}

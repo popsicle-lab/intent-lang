@@ -400,6 +400,15 @@ fn unexercised(c: &ConditionEntry) -> (ClauseStatus, String) {
                 .to_string(),
         );
     }
+    if let Some(b) = c.branches.iter().find(|b| b.reach == BranchReach::Unknown) {
+        return (
+            ClauseStatus::Unexercised,
+            format!(
+                "its condition held in no scenario, and whether it can is not known: {}",
+                b.reason.as_deref().unwrap_or("not solved")
+            ),
+        );
+    }
     let all = |r: BranchReach| c.branches.iter().all(|b| b.reach == r);
     let reason = if all(BranchReach::Unreachable) || all(BranchReach::Contradictory) {
         c.branches[0].reason.clone().unwrap_or_default()

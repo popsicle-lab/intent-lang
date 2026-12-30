@@ -1,0 +1,6 @@
+type Caller { orgAdmin: Bool  admin: Bool }
+type Pool { nodes: Int  frozen: Bool  audited: Bool }
+
+intent Resize(c: Caller, p: Pool, size: Int) {
+  ensure resized: p.nodes' == size
+}

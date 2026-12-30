@@ -1,0 +1,14 @@
+// 一个操作，六条带条件的规则，各演示验收报告里的一种结论。
+type Order { paid: Bool  shipped: Bool  vip: Bool  items: Int  cancelled: Bool }
+
+intent Cancel(o: Order) {
+  modifies o.cancelled
+  require open: o.cancelled == false && o.items >= 1
+
+  ensure unshipped:  (o.paid == false || o.shipped == false) ==> o.cancelled'
+  ensure kept:       (o.paid && o.shipped) ==> o.cancelled' == false
+  ensure one_branch: (o.vip || o.items < 1) ==> (o.cancelled' == true || o.shipped)
+  ensure impossible: o.items < 0 ==> o.cancelled'
+  ensure disagree:   (o.paid && o.shipped && o.vip) ==> o.cancelled'
+  ensure afterwards: o.cancelled' ==> (o.paid == false || o.shipped == false)
+}

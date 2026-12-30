@@ -186,7 +186,7 @@
 
 **用途**：下游需要“有哪些声明、引用了谁”时读它，而不是自己解析 `.intent`。例如工作流引擎做 goal 追溯，本体工具统计哪些概念被哪些 intent 用到。
 
-声明按文件原样列出（类型名是写法，不是重命名后的名字）。`declared_in` 给出类型名实际声明在哪个文件；内置类型为 `null`。
+声明按文件原样列出，每个声明只在它所在的文件里列一次，被导入多少次都一样（类型名是写法，不是重命名后的名字）。文件按路径排序，声明按源码顺序，相同输入的输出逐字节相同。声明、子句都有 `line`（1 起算）。`declared_in` 给出类型名实际声明在哪个文件；内置类型为 `null`。
 
 ```json
 {
@@ -194,8 +194,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.5.0",
+    "commit": "09ab783"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -206,6 +206,7 @@
       "types": [
         {
           "name": "Product",
+          "line": 5,
           "annotations": [],
           "concept": null,
           "fields": [
@@ -228,6 +229,7 @@
       "enums": [
         {
           "name": "ProductStatus",
+          "line": 3,
           "annotations": [
             {
               "name": "lifecycle",
@@ -244,6 +246,7 @@
       "functions": [],
       "intents": [],
       "safeties": [],
+      "theorems": [],
       "goals": [],
       "examples": [],
       "errors": []
@@ -256,14 +259,32 @@
       "functions": [],
       "intents": [],
       "safeties": [],
+      "theorems": [],
       "goals": [
         {
+          "id": null,
           "name": "产品可以完整走完生命周期",
+          "line": 1,
           "annotations": [],
           "kind": null,
+          "group": null,
+          "rationale": "目录里只有当前产品",
+          "measure": null,
           "stakeholder": [],
           "realized_by": [
             "CreateProduct"
+          ],
+          "realizers": [
+            {
+              "name": "CreateProduct",
+              "kind": "intent",
+              "declared_in": [
+                {
+                  "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/product.intent",
+                  "line": 3
+                }
+              ]
+            }
           ]
         }
       ],
@@ -285,6 +306,7 @@
       "intents": [
         {
           "name": "CreateProduct",
+          "line": 3,
           "lifecycle": "current",
           "annotations": [],
           "params": [
@@ -301,17 +323,20 @@
           "clauses": [
             {
               "id": "CreateProduct/created",
+              "line": 4,
               "kind": "ensure",
               "label": "created",
               "else_reject": false,
               "executability": "machine",
-              "text": "(p.status' == Draft)"
+              "text": "(p.status' == Draft)",
+              "written": "p.status' == Draft"
             }
           ],
           "examples": 0
         }
       ],
       "safeties": [],
+      "theorems": [],
       "goals": [],
       "examples": [],
       "errors": []
@@ -324,9 +349,13 @@
 |---|---|
 | `files[].types[].concept` / `enums[].concept` | `@concept("…")` 的参数，没有时为 `null` |
 | `files[].intents[].modifies` | `null`（未写，按 ensure 推断）、`"*"`，或路径数组 |
-| `files[].intents[].clauses[]` | 每条子句的稳定 ID（`Intent/label`，无标签时 `Intent/kind[i]`）、`else_reject`、`executability`（`machine` \| `manual`） |
+| `files[].intents[].clauses[]` | 每条子句的稳定 ID（`Intent/label`，无标签时 `Intent/kind[i]`）、`else_reject`、`executability`（`machine` \| `manual`）。`written` 是源码原文，`text` 是规范化的写法（补全括号、解析限定名），两个版本之间比较用 `text` |
 | `files[].intents[].examples` | 这个 intent 的 `example` 块个数 |
-| `files[].goals[].kind` | `capability` \| `guardrail` \| `null` |
+| `files[].goals[].id` | `@id("…")` 的参数，没有时为 `null`。`name` 是给人看的句子，会改措辞；要跨版本认目标，用 `id` |
+| `files[].goals[].kind` / `group` | `@capability("组名")` / `@guardrail("组名")` 的种类与组名；没有标注时都是 `null`，不推测 |
+| `files[].goals[].rationale` / `measure` | 没写是 `null`，写了空字符串是 `""` |
+| `files[].goals[].realizers[]` | `realized_by` 的每一项在给定路径里指向哪个声明：`kind` 是 `intent` \| `safety` \| `theorem`；`declared_in[]` 是声明的位置。空数组是没有找到（给单个文件时，声明可能在别的文件里），多于一个是重名，这两种情况 `kind` 为 `null` |
+| `files[].theorems[]`、`files[].examples[]` | `written` 是定理内容的原文；例子的 `given`、`expect` 是 `{path, value}` 数组 |
 | `files[].errors` | 解析导入时的错误（`E0010`–`E0014`）；有错误时仍列出能列出的声明 |
 
 ---
@@ -434,13 +463,14 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "9269edf"
+    "commit": "09ab783"
   },
   "mode": "program",
   "old": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old",
   "new": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new",
   "goals": [
     {
+      "id": null,
       "name": "余额不透支",
       "kind": "guardrail",
       "group": "资金安全",
@@ -666,7 +696,7 @@
 | `unsupported` | 求解器编码不支持的写法（函数调用、对结构体的量词等） |
 | `old-contradictory` | 不是判断不了：旧的结果自相矛盾，不允许任何结果，所以 `direction` 是 `weaker` |
 
-`goals[]` 把有变化的操作归到它们实现的 goal 下（一个操作可以出现在多个 goal 里，明细只在 `changes[]` 里有一份）。`kind` 与 `group` 取自 `@capability("…")` / `@guardrail("…")`；`change` 是 goal 自己的变化：`unchanged` \| `added` \| `removed` \| `modified`。新旧两版的 `realized_by` 都算。没有 goal 认领的操作在 `unclaimed_operations`。
+`goals[]` 把有变化的操作归到它们实现的 goal 下（`id` 取自 `@id("…")`，两个版本 `id` 相同就是同一个 goal，改名显示为 `modified`；一个操作可以出现在多个 goal 里，明细只在 `changes[]` 里有一份）。`kind` 与 `group` 取自 `@capability("…")` / `@guardrail("…")`；`change` 是 goal 自己的变化：`unchanged` \| `added` \| `removed` \| `modified`。新旧两版的 `realized_by` 都算。没有 goal 认领的操作在 `unclaimed_operations`。
 
 `moved[]` 是只换了文件、内容没变的声明。`assumed_renames[]` 是被当作改名处理的枚举值：枚举值的个数没变，同一位置上新旧名字一个包含另一个（`Rejected` → `DispatchRejected`）。这是报告里唯一的假设。
 
@@ -689,7 +719,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "9269edf"
+    "commit": "09ab783"
   },
   "mode": "program",
   "old": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old",
@@ -697,6 +727,7 @@
   "diff": {
     "goals": [
       {
+        "id": null,
         "name": "余额不透支",
         "kind": "guardrail",
         "group": "资金安全",

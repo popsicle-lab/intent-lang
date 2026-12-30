@@ -1,0 +1,46 @@
+# 协议样例
+
+每份样例都是命令行的真实输出，下游可以拿来做解析与展示的夹具，不需要读本仓库的源码。
+
+- `cases.json`：每份样例的命令、环境变量与退出码。在仓库根目录执行 `intent --format json <args>` 即可重建，`{out}` 换成任意临时目录。
+- `output/<名字>.json`：命令的输出。`tool` 记录生成它的版本与提交。
+- 其余目录是样例的输入，`acceptance/pass`、`acceptance/fail` 用 `examples/acceptance/retention`。
+
+`crates/intent-lang-cli/tests/samples.rs` 每次测试都重跑全部命令并逐字段比对（不比对 `tool`），输出变了测试就失败；`INTENT_UPDATE_SAMPLES=1 cargo test -p intent-lang-cli --test samples` 重写样例。
+
+字段含义与从 `schema_version` 1 升级的说明见 [artifacts.md](../artifacts.md)。各工件的版本号单独计：`intent.acceptance_report`、`intent.diff`、`intent.impact` 是 2，`intent.symbols` 是 1。
+
+| 样例 | 退出码 | 说明 |
+|---|---|---|
+| `acceptance/pass` | 0 | 正确的实现：全部子句通过，条件的每一种成立方式都行使过 |
+| `acceptance/fail` | 1 | 实现只看到期就删：`Reclaim/kept` 与 `Reclaim/failed_kept` 失败，`detail` 与 `scenario` 指出在哪个场景 |
+| `acceptance/conditions-strict` | 1 | 没有子句失败，但有条件从没成立的子句（`unexercised`），严格门禁不通过 |
+| `acceptance/conditions-lenient` | 0 | 同一份结果，宽松门禁为 `pass-with-pending` |
+| `acceptance/manual` | 1 | 绑定读不到 `o.cancelled`：相关子句待人工（`manual-pending`），不是通过 |
+| `diff/tighter` | 0 | “组织管理员或管理员”改成“仅组织管理员”：前提收紧。`potentially_breaking` 为 false，但 `excluded` 给出的调用方以后会被拒绝 |
+| `diff/reworded` | 0 | 只换了写法：两部分都是 `equivalent` |
+| `diff/weaker` | 0 | 去掉一条保证：结果 `weaker`，`admitted` 是现在允许的结果 |
+| `diff/reject-only` | 0 | 条件没变，只加了 `else reject`：两部分都是 `unchanged`，变化在 `reject.added` |
+| `diff/modifies-only` | 0 | 只扩大了 `modifies`：变化在 `frame`，新增的路径没有 `ensure` 约束，所以在 `unconstrained` 里 |
+| `diff/undetermined` | 0 | 前提换了字段，比较不了：`undetermined`，`reason.code` 为 `fields-changed`；结果没变，仍能判断 |
+| `diff/renamed` | 0 | 枚举值改名是推测，列在 `assumed_renames`；目标改了名字，靠 `@id` 认出是同一个 |
+| `impact/reworded` | 0 | 操作只换了写法，`affected_goals` 为空；`diff` 里仍列出改动 |
+| `symbols/grouped` | 0 | 目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `""` |
+| `symbols/ungrouped` | 0 | 没有任何注解也合法：`kind`、`group`、`id` 都是 `null` |
+| `symbols/cross-file` | 0 | 目标与操作在不同文件：`realizers[].declared_in` 指到声明处，`Archive` 没有声明所以为空。被两个文件导入的类型只在声明它的文件里列一次 |
+
+## 怎么读验收报告
+
+先看 `gate.verdict`，再看每条子句的 `status`：
+
+- `passed`：检查过并且成立。带条件的子句还要看 `condition.branches[]`，没有行使过的成立方式不算验证过；
+- `failed`：实现违反了它；
+- `unexercised`：条件从没成立过，什么也没检查到。原因在 `reason`：缺例子，或需求让条件不可能成立（`unreachable`）、自相矛盾（`contradictory`）；
+- `manual-pending`：机器检查不了，要人来确认；
+- `blocked`、`skipped`：这次没有得到结论。
+
+`exercised` 为 `null`、分支为 `undetermined`，或原因里说求解器没有答案，都是“不知道”，不能当作已验证，也不能当作不可能。
+
+## 怎么读规格对比
+
+`precondition` 与 `postcondition` 分别看。`potentially_breaking` 只统计规则放松的改动；前提收紧（`tighter`）不在其中，但旧的调用方可能因此被拒绝，要单独提示。只改 `else reject` 或 `modifies` 时两部分都是 `unchanged`，变化在 `reject` 与 `frame`。

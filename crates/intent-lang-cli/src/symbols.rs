@@ -1,18 +1,21 @@
 //! `intent symbols <file|dir>` — the `intent.symbols` artifact.
 //!
 //! The declarations of each file as written, with imported types resolved
-//! to the file that declares them. Downstream tools (workflow engines,
-//! ontology checkers, editors) read this instead of linking the parser.
+//! to the file that declares them and `realized_by` names resolved to the
+//! declarations they mean. Downstream tools (workflow engines, ontology
+//! checkers, editors) read this instead of linking the parser.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use intent_lang_core::analysis::{clause_index, expr_to_text, intent_lifecycle, Lifecycle};
-use intent_lang_core::annotations::concept_of;
-use intent_lang_core::program::{discover, resolve_file, Loader, ResolvedFile, SymbolKind};
+use intent_lang_core::annotations::{concept_of, goal_id, goal_mark};
+use intent_lang_core::program::{
+    discover, line_col, resolve_file, Loader, ResolvedFile, SymbolKind,
+};
 use intent_lang_syntax::ast::*;
 
 #[derive(Serialize)]
@@ -24,6 +27,7 @@ pub struct FileSymbols {
     pub functions: Vec<Value>,
     pub intents: Vec<Value>,
     pub safeties: Vec<Value>,
+    pub theorems: Vec<Value>,
     pub goals: Vec<Value>,
     pub examples: Vec<Value>,
     /// Resolution errors (E0010–E0014); symbols are still listed.
@@ -110,7 +114,53 @@ impl Resolver<'_> {
     }
 }
 
-pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
+/// Where the program declares each name a goal may list in `realized_by`.
+type Realizers = BTreeMap<String, Vec<(&'static str, String, usize)>>;
+
+fn realizers(files: &[ResolvedFile]) -> Realizers {
+    let mut out = Realizers::new();
+    for f in files {
+        for d in f.own_decls() {
+            let (kind, name) = match &d.node {
+                Declaration::Intent(i) => ("intent", &i.name),
+                Declaration::Safety(s) => ("safety", &s.name),
+                Declaration::Theorem(t) => ("theorem", &t.name),
+                _ => continue,
+            };
+            let line = line_col(&f.source, d.span.start).0;
+            let at = (kind, crate::display(&f.path), line);
+            out.entry(name.clone()).or_default().push(at);
+        }
+    }
+    out
+}
+
+/// One `realized_by` entry. `declared_in` is empty when the name is unknown
+/// here and has several entries when it is ambiguous; `kind` needs exactly
+/// one.
+fn realizer_json(name: &str, all: &Realizers) -> Value {
+    let found = all.get(name).map_or(&[][..], Vec::as_slice);
+    json!({
+        "name": name,
+        "kind": match found {
+            [(kind, _, _)] => json!(kind),
+            _ => Value::Null,
+        },
+        "declared_in": found
+            .iter()
+            .map(|(_, file, line)| json!({ "file": file, "line": line }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn bindings_json(bindings: &[ExampleBinding]) -> Vec<Value> {
+    bindings
+        .iter()
+        .map(|b| json!({ "path": expr_to_text(&b.path), "value": arg_value(&b.value) }))
+        .collect()
+}
+
+fn file_symbols(r: &ResolvedFile, all: &Realizers) -> FileSymbols {
     let res = Resolver {
         r,
         foreign: r
@@ -160,6 +210,7 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
         functions: vec![],
         intents: vec![],
         safeties: vec![],
+        theorems: vec![],
         goals: vec![],
         examples: vec![],
         errors: r
@@ -184,13 +235,17 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
         .iter()
         .filter_map(|d| key(&d.node).map(|k| (k, &d.node)))
         .collect();
+    let line = |span: &Span| line_col(&r.source, span.start).0;
+    let written_text = |span: &Span| r.source.get(span.start..span.end).unwrap_or("").trim();
     for w in &written {
+        let at = line(&w.span);
         let c = key(&w.node)
             .and_then(|k| by_key.get(&k).copied())
             .unwrap_or(&w.node);
         match (&w.node, c) {
             (Declaration::Type(t), Declaration::Type(ct)) => out.types.push(json!({
                 "name": t.name,
+                "line": at,
                 "annotations": annotations_json(&t.annotations),
                 "concept": concept_of(&t.annotations),
                 "fields": t.fields.iter().zip(&ct.fields).map(|(f, cf)| {
@@ -201,6 +256,7 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
             })),
             (Declaration::Enum(e), _) => out.enums.push(json!({
                 "name": e.name,
+                "line": at,
                 "annotations": annotations_json(&e.annotations),
                 "concept": concept_of(&e.annotations),
                 "lifecycle": e.is_lifecycle(),
@@ -208,6 +264,7 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
             })),
             (Declaration::Function(f), Declaration::Function(cf)) => out.functions.push(json!({
                 "name": f.name,
+                "line": at,
                 "annotations": annotations_json(&f.annotations),
                 "params": res.params(&f.params, &cf.params),
                 "returns": res.typed(&f.return_type, &cf.return_type),
@@ -222,45 +279,64 @@ pub fn file_symbols(r: &ResolvedFile) -> FileSymbols {
                 };
                 out.intents.push(json!({
                     "name": i.name,
+                    "line": at,
                     "lifecycle": lifecycle_str(intent_lifecycle(i)),
                     "annotations": annotations_json(&i.annotations),
                     "params": res.params(&i.params, &ci.params),
                     "modifies": modifies,
-                    "clauses": clauses.iter().filter(|c| c.owner == i.name).map(|c| json!({
+                    "clauses": clauses.iter().filter(|c| c.owner == i.name).zip(&i.clauses).map(|(c, w)| json!({
                         "id": c.id,
+                        "line": line(&w.span),
                         "kind": c.kind,
                         "label": c.label,
                         "else_reject": c.else_reject,
                         "executability": c.executability,
                         "text": c.text,
+                        "written": written_text(&w.node.expr.span),
                     })).collect::<Vec<_>>(),
                     "examples": example_count(&i.name),
                 }));
             }
             (Declaration::Safety(s), Declaration::Safety(cs)) => out.safeties.push(json!({
                 "name": s.name,
+                "line": at,
                 "annotations": annotations_json(&s.annotations),
                 "params": res.params(&s.params, &cs.params),
-                "invariants": clauses.iter().filter(|c| c.owner == s.name).map(|c| json!({
-                    "id": c.id, "text": c.text,
+                "invariants": clauses.iter().filter(|c| c.owner == s.name).zip(&s.invariants).map(|(c, w)| json!({
+                    "id": c.id,
+                    "line": line(&w.span),
+                    "text": c.text,
+                    "written": written_text(&w.span),
                 })).collect::<Vec<_>>(),
             })),
+            (Declaration::Theorem(t), _) => out.theorems.push(json!({
+                "name": t.name,
+                "line": at,
+                "annotations": annotations_json(&t.annotations),
+                "written": written_text(&t.body.span),
+            })),
             (Declaration::Goal(g), _) => {
-                let kind = g
-                    .annotations
-                    .iter()
-                    .find(|a| a.name == "capability" || a.name == "guardrail");
+                let mark = goal_mark(g);
                 out.goals.push(json!({
+                    "id": goal_id(g),
                     "name": g.name,
+                    "line": at,
                     "annotations": annotations_json(&g.annotations),
-                    "kind": kind.map(|a| a.name.clone()),
+                    "kind": mark.as_ref().map(|m| m.kind.clone()),
+                    "group": mark.and_then(|m| m.group),
+                    "rationale": g.rationale,
+                    "measure": g.measure,
                     "stakeholder": g.stakeholder,
                     "realized_by": g.realized_by,
+                    "realizers": g.realized_by.iter().map(|n| realizer_json(n, all)).collect::<Vec<_>>(),
                 }));
             }
             (Declaration::Example(e), _) => out.examples.push(json!({
                 "intent": e.intent,
                 "title": e.title,
+                "line": at,
+                "given": bindings_json(&e.given),
+                "expect": bindings_json(&e.expect),
             })),
             _ => {}
         }
@@ -277,11 +353,13 @@ pub fn collect(path: &Path) -> Result<(bool, Vec<FileSymbols>), String> {
         vec![path.to_path_buf()]
     };
     let mut loader = Loader::new();
-    let mut files = Vec::new();
+    let mut resolved = Vec::new();
     for root in roots {
         let r = resolve_file(&mut loader, &root)
             .map_err(|e| format!("{}: {}", root.display(), e.message()))?;
-        files.push(file_symbols(&r));
+        resolved.push(r);
     }
+    let all = realizers(&resolved);
+    let files = resolved.iter().map(|r| file_symbols(r, &all)).collect();
     Ok((program, files))
 }

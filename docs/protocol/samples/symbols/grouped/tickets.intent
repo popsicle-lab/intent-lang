@@ -1,0 +1,32 @@
+enum Status { Active, Closed }
+type Ticket { status: Status  urgent: Bool }
+
+@id("self-service-close")
+@capability("自助售后")
+goal "客户能自己关单" {
+  rationale: "客服不必为已解决的问题跟单"
+  measure: "自助关单占比高于一半"
+  stakeholder: ["客服"]
+  realized_by: [Close]
+}
+
+@guardrail("自助售后")
+goal "已关闭的工单不再加急" {
+  measure: ""
+  realized_by: [ClosedIsNotUrgent]
+}
+
+@doc("客户确认问题已解决")
+intent Close(t: Ticket) {
+  require active: t.status == Active else reject
+  ensure closed: t.status' == Closed && t.urgent' == false
+}
+
+safety ClosedIsNotUrgent(t: Ticket) {
+  invariant t.status == Closed ==> t.urgent == false
+}
+
+example Close "关闭一张加急工单" {
+  given:  { t.status: Active, t.urgent: true }
+  expect: { t.status': Closed, t.urgent': false }
+}

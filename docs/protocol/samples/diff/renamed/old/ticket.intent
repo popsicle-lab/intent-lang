@@ -1,0 +1,10 @@
+enum Status { Open, Rejected }
+type Ticket { status: Status }
+
+@id("ticket-refusal")
+goal "可以拒绝工单" { realized_by: [Refuse] }
+
+intent Refuse(t: Ticket) {
+  require open: t.status == Open
+  ensure refused: t.status' == Rejected
+}

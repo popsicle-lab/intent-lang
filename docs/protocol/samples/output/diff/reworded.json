@@ -1,0 +1,119 @@
+{
+  "kind": "intent.diff",
+  "schema_version": 2,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "09ab783"
+  },
+  "mode": "program",
+  "old": "docs/protocol/samples/diff/reworded/old",
+  "new": "docs/protocol/samples/diff/reworded/new",
+  "goals": [],
+  "unclaimed_operations": [
+    "Resize"
+  ],
+  "changes": [
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Resize",
+      "file": "pool.intent",
+      "potentially_breaking": false,
+      "details": [
+        "- require: ((p.frozen == false) && (size > 0)) else reject",
+        "- ensure: (p.nodes' == size)",
+        "+ require: !((p.frozen || (size < 1))) else reject",
+        "+ ensure: (size == p.nodes')"
+      ],
+      "goals": [],
+      "precondition": {
+        "direction": "equivalent"
+      },
+      "postcondition": {
+        "direction": "equivalent"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Resize/idle",
+          "clause_kind": "require",
+          "text": "((p.frozen == false) && (size > 0))",
+          "else_reject": true,
+          "effect": "implied"
+        },
+        {
+          "change": "removed",
+          "id": "Resize/resized",
+          "clause_kind": "ensure",
+          "text": "(p.nodes' == size)",
+          "else_reject": false,
+          "effect": "implied"
+        },
+        {
+          "change": "added",
+          "id": "Resize/idle",
+          "clause_kind": "require",
+          "text": "!((p.frozen || (size < 1)))",
+          "else_reject": true,
+          "effect": "implied"
+        },
+        {
+          "change": "added",
+          "id": "Resize/resized",
+          "clause_kind": "ensure",
+          "text": "(size == p.nodes')",
+          "else_reject": false,
+          "effect": "implied"
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    }
+  ],
+  "moved": [],
+  "assumed_renames": [],
+  "summary": {
+    "added": 0,
+    "removed": 0,
+    "modified": 1,
+    "moved": 0,
+    "potentially_breaking": 0,
+    "operations": {
+      "compared": 1,
+      "equivalent": 1,
+      "undetermined": 0,
+      "undetermined_reasons": {},
+      "precondition": {
+        "unchanged": 0,
+        "equivalent": 1,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "postcondition": {
+        "unchanged": 0,
+        "equivalent": 1,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 0,
+      "reject_removed": 0
+    },
+    "solver_queries": 9
+  }
+}

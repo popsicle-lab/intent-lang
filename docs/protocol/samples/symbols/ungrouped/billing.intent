@@ -1,0 +1,8 @@
+type Account { balance: Int }
+
+goal "余额不为负" { realized_by: [Charge] }
+
+intent Charge(a: Account, amount: Int) {
+  require funds: amount > 0 && a.balance >= amount else reject
+  ensure a.balance' == a.balance - amount
+}

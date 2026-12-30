@@ -25,6 +25,13 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   `summary.conditions` in `intent.acceptance_report`; `conditions[]` in `intent.acceptance_manifest`.
 - `intent diff` and `intent impact` accept two directories and compare them as programs: a declaration
   counts once however many files import it, and an operation moved to another file is `moved`.
+- `intent.symbols`: `line` for every declaration and clause, `clauses[].written` (source text), goal
+  `id`, `group`, `rationale`, `measure` and `realizers[]` (what each `realized_by` name refers to),
+  `theorems[]`, and the values of examples.
+- `@id("…")` on a goal: its identity when the name is reworded. Unique across the program (`E0014`);
+  `intent diff` pairs goals by it.
+- `docs/protocol/samples`: real output of every kind of verdict for downstream parsers, with the
+  command that produces each, checked by a test.
 - `intent diff` groups changed operations by goal with its `@capability` / `@guardrail`, and reports
   changes to `else reject` and to the `modifies` frame.
 - `examples/acceptance/retention`: conditional rules with one example, implemented in Python, Go and

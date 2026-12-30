@@ -1300,12 +1300,24 @@ pub fn check_program_level(
 
     // Goals.
     let mut claimed: BTreeSet<String> = BTreeSet::new();
+    let mut ids: BTreeMap<String, &Path> = BTreeMap::new();
     for f in files {
         for d in f.own_decls() {
             let Declaration::Goal(g) = &d.node else {
                 continue;
             };
             summary.goals += 1;
+            if let Some(id) = crate::annotations::goal_id(g) {
+                // Two in one file are reported with that file's annotations.
+                let first = *ids.entry(id.clone()).or_insert(&f.path);
+                if first != f.path {
+                    push(
+                        &mut out,
+                        f,
+                        crate::annotations::duplicate_goal_id(&id, &d.span),
+                    );
+                }
+            }
             if g.realized_by.is_empty() {
                 summary.goals_without_realizer.push(g.name.clone());
                 push(
