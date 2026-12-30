@@ -116,7 +116,7 @@ policy, or a billing calculation. Keep the `.intent` file next to the code.
 
 | Question | What to use |
 | --- | --- |
-| What changed in this pull request? | `intent diff` shows which rules got stricter or looser. `intent impact` lists affected goals and coverage scenarios. |
+| What changed in this pull request? | `intent diff` compares two files or directories and has the solver decide which operations accept or promise more or less, with an example each. `intent impact` lists affected goals and coverage scenarios. |
 | What should we test? | `intent testspec` lists success scenarios and cases that violate each precondition. |
 | What did we miss? | `intent coverage` lists uncovered combinations of [declared dimensions](examples/requirements/billing.intent). `intent check --strict` flags missing examples and unreachable `@lifecycle` states. |
 | Can the team review it visually? | The [visualizer](tools/visualizer/README.md) renders goals and state transitions as Mermaid or interactive HTML. See the [support ticket walkthrough](examples/viz-demo/ticket/README_en.md). |

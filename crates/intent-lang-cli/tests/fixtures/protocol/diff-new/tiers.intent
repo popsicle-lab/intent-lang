@@ -1,0 +1,10 @@
+import "./accounts.intent"
+
+intent Upgrade(a: Account) {
+  require earned: a.points >= 10
+  ensure a.tier' == GoldTier
+}
+
+intent Audit(a: Account) {
+  ensure a.balance' == a.balance
+}

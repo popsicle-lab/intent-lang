@@ -27,6 +27,8 @@ const OPAQUE: &[&str] = &[
     "files[].safeties[].annotations[].args[]",
     "files[].goals[].annotations[].args[]",
     "goal_clauses",
+    "summary.operations.undetermined_reasons",
+    "diff.summary.operations.undetermined_reasons",
 ];
 
 fn root() -> PathBuf {
@@ -114,16 +116,8 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             intent(&["coverage", "examples/requirements/access-control.intent"])
         }
         "intent.testspec" => intent(&["testspec", ACC]),
-        "intent.diff" => intent(&[
-            "diff",
-            &format!("{F}/diff-old.intent"),
-            &format!("{F}/diff-new.intent"),
-        ]),
-        "intent.impact" => intent(&[
-            "impact",
-            &format!("{F}/diff-old.intent"),
-            &format!("{F}/diff-new.intent"),
-        ]),
+        "intent.diff" => intent(&["diff", &format!("{F}/diff-old"), &format!("{F}/diff-new")]),
+        "intent.impact" => intent(&["impact", &format!("{F}/diff-old"), &format!("{F}/diff-new")]),
         "intent.explanation" => intent(&[
             "explain",
             "examples/requirements/billing.intent",

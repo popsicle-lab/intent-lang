@@ -45,31 +45,27 @@ pub struct StateValue {
     pub post: Option<String>,
 }
 
-impl Counterexample {
-    /// Group `(symbol, value)` model pairs by state path; a trailing `'`
-    /// marks the post-state.
-    fn from_model(model: Vec<(String, String)>) -> Self {
-        let mut by_path: BTreeMap<String, StateValue> = BTreeMap::new();
-        for (symbol, value) in model {
-            let (path, primed) = match symbol.strip_suffix('\'') {
-                Some(path) => (path.to_string(), true),
-                None => (symbol, false),
-            };
-            let entry = by_path.entry(path.clone()).or_insert(StateValue {
-                path,
-                pre: None,
-                post: None,
-            });
-            if primed {
-                entry.post = Some(value);
-            } else {
-                entry.pre = Some(value);
-            }
-        }
-        Self {
-            values: by_path.into_values().collect(),
+/// Group `(symbol, value)` model pairs by state path; a trailing `'` marks
+/// the post-state.
+pub(crate) fn state_values(model: Vec<(String, String)>) -> Vec<StateValue> {
+    let mut by_path: BTreeMap<String, StateValue> = BTreeMap::new();
+    for (symbol, value) in model {
+        let (path, primed) = match symbol.strip_suffix('\'') {
+            Some(path) => (path.to_string(), true),
+            None => (symbol, false),
+        };
+        let entry = by_path.entry(path.clone()).or_insert(StateValue {
+            path,
+            pre: None,
+            post: None,
+        });
+        if primed {
+            entry.post = Some(value);
+        } else {
+            entry.pre = Some(value);
         }
     }
+    by_path.into_values().collect()
 }
 
 /// `o.amount = 14, o.pay = 0 → -1`: a path the operation leaves unchanged
@@ -223,6 +219,9 @@ impl SmtEncoder {
         // Flatten struct parameters into individual field constants
         for d in &vc.declarations {
             match d {
+                crate::vcgen::SmtDecl::DeclareSort(name) => {
+                    self.emit(&format!("(declare-sort {name} 0)"));
+                }
                 crate::vcgen::SmtDecl::DeclareConst(name, ty) => {
                     let type_name = match ty {
                         TypeExpr::Named(n) => n.clone(),
@@ -569,8 +568,8 @@ pub fn run_z3(smt_input: &str) -> VerifyResult {
             SatResult::Sat => {
                 let counterexample = solver
                     .get_model()
-                    .map(|model| {
-                        Counterexample::from_model(parse_z3_model_pairs(&model.to_string()))
+                    .map(|model| Counterexample {
+                        values: state_values(parse_z3_model_pairs(&model.to_string())),
                     })
                     .unwrap_or_default();
                 VerifyResult::Failed { counterexample }
@@ -697,10 +696,31 @@ pub enum SatOutcome {
     },
 }
 
+/// When a satisfiability query gives up.
+#[derive(Debug, Clone)]
+pub struct SolverLimits {
+    pub timeout_ms: u64,
+    /// Z3 resource units. Unlike time they do not depend on the machine or
+    /// its load, so the same query always gives the same answer.
+    pub resources: Option<u32>,
+}
+
+impl Default for SolverLimits {
+    fn default() -> Self {
+        SolverLimits {
+            timeout_ms: 5_000,
+            resources: None,
+        }
+    }
+}
+
 /// Run Z3 on an SMT input expecting a satisfiability query (not a proof).
-pub fn run_z3_sat(smt_input: &str) -> SatOutcome {
+pub fn run_z3_sat(smt_input: &str, limits: &SolverLimits) -> SatOutcome {
     let mut cfg = Config::new();
-    cfg.set_timeout_msec(5_000);
+    cfg.set_timeout_msec(limits.timeout_ms);
+    if let Some(r) = limits.resources {
+        cfg.set_param_value("rlimit", &r.to_string());
+    }
     let smt = smt_for_solver(smt_input);
 
     with_z3_config(&cfg, || {
@@ -734,7 +754,7 @@ pub fn run_z3_sat(smt_input: &str) -> SatOutcome {
 pub fn solve_assumes(vc: &VerificationCondition, prog: &Program) -> SatOutcome {
     let mut encoder = SmtEncoder::new(prog);
     encoder.encode_assumes_only(vc, prog);
-    run_z3_sat(&encoder.get_output())
+    run_z3_sat(&encoder.get_output(), &SolverLimits::default())
 }
 
 /// Solve an arbitrary constraint set over an intent's parameter space:
@@ -745,12 +765,21 @@ pub fn solve_constraints(
     prog: &Program,
     constraints: &[Spanned<Expr>],
 ) -> SatOutcome {
+    solve_constraints_within(vc, prog, constraints, &SolverLimits::default())
+}
+
+pub fn solve_constraints_within(
+    vc: &VerificationCondition,
+    prog: &Program,
+    constraints: &[Spanned<Expr>],
+    limits: &SolverLimits,
+) -> SatOutcome {
     let mut constrained = vc.clone();
     constrained.assumes = constraints.to_vec();
     constrained.goals = Vec::new();
     let mut encoder = SmtEncoder::new(prog);
     encoder.encode_assumes_only(&constrained, prog);
-    run_z3_sat(&encoder.get_output())
+    run_z3_sat(&encoder.get_output(), limits)
 }
 
 /// Verify a single VC: encode → call Z3 → return result.

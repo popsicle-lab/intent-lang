@@ -15,7 +15,7 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `kind` | string | 工件类型，即本文各节标题 |
-| `schema_version` | int | 工件结构版本，各工件单独计：`intent.acceptance_report` 为 `2`，其余为 `1` |
+| `schema_version` | int | 工件结构版本，各工件单独计：`intent.acceptance_report`、`intent.diff`、`intent.impact` 为 `2`，其余为 `1` |
 | `tool` | object | `{name, version, commit}`。`commit` 是构建时的源码提交号，从 crates.io 构建时为 `null` |
 
 路径按命令行给出的形式输出，分隔符统一为 `/`。
@@ -421,97 +421,461 @@
 
 ## `intent.diff`
 
-**来源**：`intent --format json diff <旧文件> <新文件>`
+**来源**：`intent --format json diff <旧> <新>`，两边都是文件，或都是目录
 
-**用途**：评审、变更通知。
+**用途**：评审、变更通知：每个操作是变严了、变松了、承诺多了还是少了，还是只换了写法。
+
+给目录时 `mode` 为 `program`，目录下所有 `.intent` 文件算一个程序（同 `check <目录>`）；给文件时为 `file`，比较这个文件和它导入的声明。每个声明只算一次。声明先按“同一文件里的同名”配对，再按“两边都唯一的名字”配对，所以操作挪到别的文件不算一删一增。
 
 ```json
 {
   "kind": "intent.diff",
-  "schema_version": 1,
+  "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.5.0",
+    "commit": "9269edf"
   },
-  "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
-  "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
+  "mode": "program",
+  "old": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old",
+  "new": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new",
+  "goals": [
+    {
+      "name": "余额不透支",
+      "kind": "guardrail",
+      "group": "资金安全",
+      "change": "modified",
+      "operations": [
+        "Upgrade"
+      ]
+    }
+  ],
+  "unclaimed_operations": [
+    "Freeze"
+  ],
   "changes": [
     {
-      "kind": "added",
+      "kind": "removed",
       "decl_kind": "intent",
-      "name": "Unfreeze"
+      "name": "Freeze",
+      "file": "accounts.intent",
+      "potentially_breaking": true,
+      "details": [
+        "- ensure: (a.frozen' == true)"
+      ],
+      "goals": []
+    },
+    {
+      "kind": "modified",
+      "decl_kind": "intent",
+      "name": "Upgrade",
+      "file": "tiers.intent",
+      "potentially_breaking": true,
+      "details": [
+        "- require: (a.score >= 10)"
+      ],
+      "goals": [
+        "余额不透支"
+      ],
+      "precondition": {
+        "direction": "undetermined",
+        "reason": {
+          "code": "fields-changed",
+          "message": "the old clauses use `a.score`, which the new version does not have; new there: `a.points`"
+        }
+      },
+      "postcondition": {
+        "direction": "equivalent"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Upgrade/earned",
+          "clause_kind": "require",
+          "text": "(a.score >= 10)",
+          "else_reject": false,
+          "effect": "undetermined"
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
     },
     {
       "kind": "modified",
       "decl_kind": "intent",
       "name": "Withdraw",
-      "classification": "reshaped",
+      "file": "accounts.intent",
+      "potentially_breaking": false,
       "details": [
-        "+ require: ((a.balance >= amount) && (amount > 0))"
-      ]
+        "- require: (a.balance >= amount) else reject"
+      ],
+      "goals": [
+        "余额不透支"
+      ],
+      "precondition": {
+        "direction": "tighter",
+        "excluded": [
+          {
+            "path": "a.balance",
+            "pre": "-1",
+            "post": null
+          }
+        ]
+      },
+      "postcondition": {
+        "direction": "unchanged"
+      },
+      "clauses": [
+        {
+          "change": "removed",
+          "id": "Withdraw/funds",
+          "clause_kind": "require",
+          "text": "(a.balance >= amount)",
+          "else_reject": true,
+          "effect": "implied"
+        },
+        {
+          "change": "added",
+          "id": "Withdraw/funds",
+          "clause_kind": "require",
+          "text": "((a.balance >= amount) && (amount > 0))",
+          "else_reject": true,
+          "effect": "changes-behavior",
+          "example": [
+            {
+              "path": "a.balance",
+              "pre": "0",
+              "post": null
+            }
+          ]
+        }
+      ],
+      "reject": {
+        "added": [],
+        "removed": []
+      },
+      "frame": {
+        "added": [],
+        "removed": [],
+        "unconstrained": []
+      }
+    }
+  ],
+  "moved": [
+    {
+      "decl_kind": "intent",
+      "name": "Audit",
+      "from": "accounts.intent",
+      "to": "tiers.intent"
+    }
+  ],
+  "assumed_renames": [
+    {
+      "enum": "Tier",
+      "from": "Gold",
+      "to": "GoldTier"
     }
   ],
   "summary": {
     "added": 1,
     "removed": 1,
-    "modified": 1,
-    "potentially_breaking": 2
+    "modified": 5,
+    "moved": 1,
+    "potentially_breaking": 2,
+    "operations": {
+      "compared": 2,
+      "equivalent": 0,
+      "undetermined": 1,
+      "undetermined_reasons": {
+        "fields-changed": 1
+      },
+      "precondition": {
+        "unchanged": 0,
+        "equivalent": 0,
+        "tighter": 1,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 1
+      },
+      "postcondition": {
+        "unchanged": 1,
+        "equivalent": 1,
+        "tighter": 0,
+        "looser": 0,
+        "stronger": 0,
+        "weaker": 0,
+        "mixed": 0,
+        "undetermined": 0
+      },
+      "reject_added": 0,
+      "reject_removed": 0
+    },
+    "solver_queries": 10
   }
 }
 ```
 
-`changes[].kind` 为 `added` \| `removed` \| `modified`；`modified` 带 `classification` 与 `details`。
+`changes[]` 每项是一个有变化的声明，按种类、名字排序：
 
-| `classification` | 含义 |
+| 字段 | 说明 |
 |---|---|
-| `loosened` | 新 require ⊆ 旧，新 ensure ⊇ 旧 |
-| `tightened` | 新 require ⊇ 旧，新 ensure ⊆ 旧 |
-| `reshaped` | 两者都不是；视作潜在破坏 |
+| `kind` | `added` \| `removed` \| `modified` |
+| `decl_kind` | `intent` \| `safety` \| `theorem`（以下合称操作）\| `goal` \| `type` \| `enum` \| `function` \| `axiom` \| `coverage` |
+| `file` | 声明所在的文件，相对根目录；删除的声明是旧文件，其余是新文件 |
+| `potentially_breaking` | 删除；前提变松；承诺变少；有增有减；判断不了；不再要求拒绝；可改动范围扩大而没有 `ensure` 约束它。只换写法、变严、承诺变多、类型与 goal 的修改都不算 |
+| `details` | `-` / `+` 开头的行，写明改的是什么（`require`、`realized_by`、`field`、`variant`、`modifies`……） |
+| `goals` | 只有操作有：认领它的 goal 名 |
 
-当前按子句文本集合判定（语法启发式）：给 require 加一个合取项会被判为 `reshaped`。改用 Z3 判断蕴含是后续版本的工作。`summary.potentially_breaking` 计 `tightened` 与 `reshaped`。
+修改过的操作另有：
+
+| 字段 | 说明 |
+|---|---|
+| `precondition` | 前提（`require`）的方向，见下表 |
+| `postcondition` | 结果（`ensure`、`invariant`，以及 `safety`、`theorem` 的内容）的方向，在新旧前提都成立的状态下比较 |
+| `clauses[]` | 增删的子句。`effect`：`implied`（另一个版本的子句已经蕴含它，单独增删它不改变行为）\| `changes-behavior`（`example` 是只由它决定的状态）\| `undetermined` |
+| `reject` | 规则本身没变、`else reject` 被加上（`added`）或去掉（`removed`）的子句 ID；改了内容的子句按标签配对 |
+| `frame` | 可改动的状态路径的增减，`*` 表示全部。`unconstrained` 是新增路径里没有 `ensure` 约束的。frame 不参与 `postcondition` 的判断 |
+
+| `direction` | 用在 | 含义 |
+|---|---|---|
+| `unchanged` | 两者 | 子句文本相同 |
+| `equivalent` | 两者 | 写法变了，含义没变 |
+| `tighter` / `looser` | 前提 | 有的状态不再接受 / 接受了更多状态 |
+| `stronger` / `weaker` | 结果 | 有的结果不再允许（承诺更多）/ 允许了更多结果（承诺更少） |
+| `mixed` | 两者 | 在不同的状态下两个方向都有 |
+| `undetermined` | 两者 | 判断不了，`reason` 写明原因 |
+
+`excluded` 是旧版本允许、新版本不允许的一个例子，`admitted` 相反；格式同 `intent.check_report` 的 `counterexample`，只列变化的子句用到的状态。
+
+| `reason.code` | 含义 |
+|---|---|
+| `fields-changed` | 旧子句用到的状态在新版本里没有了 |
+| `type-changed` | 同一个状态的类型变了 |
+| `enum-values-changed` | 旧子句用到的枚举值没有了，新子句用了新出现的枚举值，可能是同一个值改了名字 |
+| `no-common-state` | 没有状态同时满足新旧前提，结果无从比较 |
+| `solver-limit` | 求解器在限额内没有答案。限额按求解器的资源计数，不随机器快慢变化 |
+| `unsupported` | 求解器编码不支持的写法（函数调用、对结构体的量词等） |
+| `old-contradictory` | 不是判断不了：旧的结果自相矛盾，不允许任何结果，所以 `direction` 是 `weaker` |
+
+`goals[]` 把有变化的操作归到它们实现的 goal 下（一个操作可以出现在多个 goal 里，明细只在 `changes[]` 里有一份）。`kind` 与 `group` 取自 `@capability("…")` / `@guardrail("…")`；`change` 是 goal 自己的变化：`unchanged` \| `added` \| `removed` \| `modified`。新旧两版的 `realized_by` 都算。没有 goal 认领的操作在 `unclaimed_operations`。
+
+`moved[]` 是只换了文件、内容没变的声明。`assumed_renames[]` 是被当作改名处理的枚举值：枚举值的个数没变，同一位置上新旧名字一个包含另一个（`Rejected` → `DispatchRejected`）。这是报告里唯一的假设。
+
+`summary.operations` 统计修改过的操作：`compared`、`equivalent`（只换了写法）、`undetermined`（前提或结果至少一项判断不了）、两部分各方向的个数，以及 `undetermined_reasons`（原因 → 次数）。
+
+**从 `schema_version` 1 升级**：`old_file` / `new_file` 改为 `old` / `new`；`changes[].classification`（`loosened` / `tightened` / `reshaped`）由 `precondition`、`postcondition` 取代；`potentially_breaking` 不再计入变严与只换写法的修改。
 
 ---
 
 ## `intent.impact`
 
-**来源**：`intent --format json impact <旧文件> <新文件>`
+**来源**：`intent --format json impact <旧> <新>`，两边都是文件，或都是目录
 
 **用途**：PR 描述里列出受影响的目标与覆盖维度。
 
 ```json
 {
   "kind": "intent.impact",
-  "schema_version": 1,
+  "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.5.0",
+    "commit": "9269edf"
   },
-  "old_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old.intent",
-  "new_file": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new.intent",
+  "mode": "program",
+  "old": "crates/intent-lang-cli/tests/fixtures/protocol/diff-old",
+  "new": "crates/intent-lang-cli/tests/fixtures/protocol/diff-new",
   "diff": {
+    "goals": [
+      {
+        "name": "余额不透支",
+        "kind": "guardrail",
+        "group": "资金安全",
+        "change": "modified",
+        "operations": [
+          "Upgrade"
+        ]
+      }
+    ],
+    "unclaimed_operations": [
+      "Freeze"
+    ],
     "changes": [
       {
-        "kind": "added",
+        "kind": "removed",
         "decl_kind": "intent",
-        "name": "Unfreeze"
+        "name": "Freeze",
+        "file": "accounts.intent",
+        "potentially_breaking": true,
+        "details": [
+          "- ensure: (a.frozen' == true)"
+        ],
+        "goals": []
+      },
+      {
+        "kind": "modified",
+        "decl_kind": "intent",
+        "name": "Upgrade",
+        "file": "tiers.intent",
+        "potentially_breaking": true,
+        "details": [
+          "- require: (a.score >= 10)"
+        ],
+        "goals": [
+          "余额不透支"
+        ],
+        "precondition": {
+          "direction": "undetermined",
+          "reason": {
+            "code": "fields-changed",
+            "message": "the old clauses use `a.score`, which the new version does not have; new there: `a.points`"
+          }
+        },
+        "postcondition": {
+          "direction": "equivalent"
+        },
+        "clauses": [
+          {
+            "change": "removed",
+            "id": "Upgrade/earned",
+            "clause_kind": "require",
+            "text": "(a.score >= 10)",
+            "else_reject": false,
+            "effect": "undetermined"
+          }
+        ],
+        "reject": {
+          "added": [],
+          "removed": []
+        },
+        "frame": {
+          "added": [],
+          "removed": [],
+          "unconstrained": []
+        }
       },
       {
         "kind": "modified",
         "decl_kind": "intent",
         "name": "Withdraw",
-        "classification": "reshaped",
+        "file": "accounts.intent",
+        "potentially_breaking": false,
         "details": [
-          "+ require: ((a.balance >= amount) && (amount > 0))"
-        ]
+          "- require: (a.balance >= amount) else reject"
+        ],
+        "goals": [
+          "余额不透支"
+        ],
+        "precondition": {
+          "direction": "tighter",
+          "excluded": [
+            {
+              "path": "a.balance",
+              "pre": "-1",
+              "post": null
+            }
+          ]
+        },
+        "postcondition": {
+          "direction": "unchanged"
+        },
+        "clauses": [
+          {
+            "change": "removed",
+            "id": "Withdraw/funds",
+            "clause_kind": "require",
+            "text": "(a.balance >= amount)",
+            "else_reject": true,
+            "effect": "implied"
+          },
+          {
+            "change": "added",
+            "id": "Withdraw/funds",
+            "clause_kind": "require",
+            "text": "((a.balance >= amount) && (amount > 0))",
+            "else_reject": true,
+            "effect": "changes-behavior",
+            "example": [
+              {
+                "path": "a.balance",
+                "pre": "0",
+                "post": null
+              }
+            ]
+          }
+        ],
+        "reject": {
+          "added": [],
+          "removed": []
+        },
+        "frame": {
+          "added": [],
+          "removed": [],
+          "unconstrained": []
+        }
+      }
+    ],
+    "moved": [
+      {
+        "decl_kind": "intent",
+        "name": "Audit",
+        "from": "accounts.intent",
+        "to": "tiers.intent"
+      }
+    ],
+    "assumed_renames": [
+      {
+        "enum": "Tier",
+        "from": "Gold",
+        "to": "GoldTier"
       }
     ],
     "summary": {
       "added": 1,
       "removed": 1,
-      "modified": 1,
-      "potentially_breaking": 2
+      "modified": 5,
+      "moved": 1,
+      "potentially_breaking": 2,
+      "operations": {
+        "compared": 2,
+        "equivalent": 0,
+        "undetermined": 1,
+        "undetermined_reasons": {
+          "fields-changed": 1
+        },
+        "precondition": {
+          "unchanged": 0,
+          "equivalent": 0,
+          "tighter": 1,
+          "looser": 0,
+          "stronger": 0,
+          "weaker": 0,
+          "mixed": 0,
+          "undetermined": 1
+        },
+        "postcondition": {
+          "unchanged": 1,
+          "equivalent": 1,
+          "tighter": 0,
+          "looser": 0,
+          "stronger": 0,
+          "weaker": 0,
+          "mixed": 0,
+          "undetermined": 0
+        },
+        "reject_added": 0,
+        "reject_removed": 0
+      },
+      "solver_queries": 10
     }
   },
   "affected_goals": [
@@ -521,7 +885,7 @@
 }
 ```
 
-`affected_goals` 来自 `goal.realized_by` 的反向索引；`affected_coverages` 来自 `coverage` 维度值与变更子句文本的交集。
+`diff` 是同样输入的 `intent.diff` 正文。`affected_goals` 来自 `goal.realized_by` 的反向索引，只算被删除和含义有变（或判断不了）的操作，只换写法的不算；`affected_coverages` 来自 `coverage` 维度值与变更子句文本的交集。
 
 ---
 

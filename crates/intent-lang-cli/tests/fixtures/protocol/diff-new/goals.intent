@@ -1,0 +1,2 @@
+@guardrail("资金安全")
+goal "余额不透支" { realized_by: [Withdraw, Upgrade] }
