@@ -110,7 +110,7 @@ intent check --strict delivery.intent
 | 这次改动影响了什么？ | `intent diff` 比较两个文件或目录，由求解器判断每个操作的前提收紧还是放宽、承诺变多还是变少，并各给一个例子；`intent impact` 列出受影响的目标和覆盖场景。 |
 | 哪些情况需要测试？ | `intent testspec` 列出正常执行的场景，以及逐条违反前置条件的场景。 |
 | 哪些场景没考虑到？ | `intent coverage` 列出[已声明维度](examples/requirements/billing.intent)中未覆盖的组合。`intent check --strict` 能发现缺少示例、`@lifecycle` 中存在不可达状态等结构问题。 |
-| 能和产品一起看图评审吗？ | [可视化工具](tools/visualizer/README.md) 能把目标和状态迁移画成 Mermaid 图或交互式网页。可以先看[客服工单示例](examples/viz-demo/ticket/README.md)。 |
+| 目标、规则和状态机能交给别的工具展示吗？ | `intent symbols` 把它们导出为[带源码位置的 JSON](docs/protocol/artifacts.md)，供任何评审界面使用。本仓库不画图。 |
 | CI 能一次检查整个目录吗？ | 在仓库根目录运行 `intent --format json check --strict examples/acceptance`，就能看到整个目录的[结构化报告](docs/protocol/artifacts.md)。 |
 
 **代码真的遵守了这些规则吗？** `verified` 只说明模型通过了验证，并不证明实现正确。

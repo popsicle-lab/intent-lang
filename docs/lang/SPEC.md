@@ -390,7 +390,7 @@ intent NewV2(...) { ... }      // 新承诺的目标行为
 
 ---
 
-## 6.7.1 可视化注解 (@capability / @guardrail / @doc)
+## 6.7.1 分组与说明注解 (@capability / @guardrail / @doc)
 
 这几个注解**不参与 Z3 验证**，只用来给目标分组、给人看说明；下游从 `intent symbols` 读取。
 
@@ -407,12 +407,11 @@ intent CreateTicket(c: Customer, t: Ticket, o: Order) { ... }
 
 | 注解 | 作用于 | 语义 |
 |------|--------|------|
-| `@capability("组名")` | `goal` | 正向能力目标；位置参数是所属**主题组**，同组聚成一个 subgraph |
-| `@guardrail("组名")` | `goal` | 护栏目标；同组内画边但不强制共享归属 |
-| `@doc("一句话")` | `intent` / `goal` | 人类可读说明；渲染为 Goal Graph / State Machine 图下方的图例表，交互式 HTML 中还作节点悬浮提示 |
+| `@capability("组名")` | `goal` | 正向能力目标；位置参数是所属**主题组** |
+| `@guardrail("组名")` | `goal` | 护栏目标：对这个主题组的约束，不要求与组内能力共用操作 |
+| `@doc("一句话")` | `intent` / `goal` | 人类可读说明 |
 
-不写这些注解时可视化回退到平铺图 / 无图例，向后兼容。分组与图例的详细
-渲染规则见 `tools/visualizer/GUIDE.md`。
+都可以不写：没有标注的目标在 `intent symbols` 里 `kind`、`group` 为 `null`。
 
 ---
 

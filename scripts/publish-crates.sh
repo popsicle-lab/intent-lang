@@ -30,9 +30,6 @@ wait_for_crate intent-lang-core "${VERSION}"
 cargo publish -p intent-lang-accept "$@"
 wait_for_crate intent-lang-accept "${VERSION}"
 
-cargo publish -p intent-lang-visualizer "$@"
-wait_for_crate intent-lang-visualizer "${VERSION}"
-
 cargo publish -p intent-lang-cli "$@"
 
 echo "Done. Install CLI: cargo install intent-lang-cli"

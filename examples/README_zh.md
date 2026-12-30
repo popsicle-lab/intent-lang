@@ -83,7 +83,7 @@ intent check --include-asis examples/basics/transfer.intent
 | 想了解什么 | 命令 | 观察重点 |
 | --- | --- | --- |
 | 计费规则漏了哪些情况？ | `intent coverage examples/requirements/billing.intent` | 已声明维度的组合，例如冻结账户和零金额。 |
-| 已解决的工单能重新打开吗？ | `intent check examples/requirements/ticket.intent` | [工单生命周期](viz-demo/ticket/README.md)中的 `CustomerRejectResolved` 会让工单回到 `InProgress`。 |
+| 已解决的工单能重新打开吗？ | `intent symbols examples/requirements/ticket.intent` | 输出的 `lifecycles` 里，`CustomerRejectResolved` 让工单从 `Resolved` 回到 `InProgress`。 |
 | 已确认的事实都写进模型了吗？ | `intent trace examples/dogfood/intent-lang.intent` | 检查 intent-lang 自身模型中已确认的事实是否都能对应到需求子句。 |
 | CI 能一起检查多个文件吗？ | `intent --format json check --strict examples/acceptance` | `intent.check_report` 同时包含文件结果和程序级检查。 |
 

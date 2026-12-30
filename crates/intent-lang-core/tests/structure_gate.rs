@@ -105,11 +105,12 @@ fn the_sound_version_declares_the_lifecycles_the_unsound_one_lacks() {
     // registration lifecycle into fourteen booleans on one type, so there is
     // no enum to annotate and no state machine to analyze; the rewrite has two
     // real lifecycles.
-    use intent_lang_syntax::structure::{lifecycle_enums, lifecycle_state_machines};
+    use intent_lang_core::lifecycle::machines_of;
+    use intent_lang_syntax::structure::lifecycle_enums;
 
     assert!(lifecycle_enums(&program(UNSOUND)).is_empty());
 
-    let machines = lifecycle_state_machines(&program(SOUND));
+    let machines = machines_of(&program(SOUND));
     assert_eq!(
         machines.len(),
         2,
