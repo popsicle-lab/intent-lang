@@ -2,6 +2,9 @@
 
 > intent-lang 在智能家居中的价值：**让你确信"灯该关的时候一定会关，不该关的时候一定不会关"，并且能解释为什么。**
 
+> **状态：设计设想。** 文中的 `intent why`、`check --conflicts` 和设备规划、执行都没有实现。示例 [smarthome.intent](../../examples/smarthome/smarthome.intent) 用到插件提供的类型，插件不会加载，所以目前检查不通过。
+> 现在能用的功能见[命令速查](../../examples/USAGE.md)。
+
 ---
 
 ## 现有平台的做法

@@ -98,13 +98,13 @@ $ intent check → ✅ verified
 | `x'` 语义 | LLM 可能不理解 primed 变量 | 新增 `after(x)` 别名 | ✅ 已更新至 SPEC |
 | `::` 分隔符 | `forall x: T :: P(x)` 不常见 | 改为 `forall x: T, P(x)` | ✅ 已更新至 SPEC |
 | 隐式 safety | LLM 看不到但会影响验证 | 报告中展示完整约束和合并的 safety 规则 | ✅ 已更新至 SPEC + PLAN |
-| 训练数据 | 新语言，LLM 没见过 | M4 增加 few-shot 示例库构建任务（50+ 示例） | ✅ 已更新至 PLAN |
+| 训练数据 | 新语言，LLM 没见过 | 技能（`write-intent` 等）自带语法模板与反例修正流程；没有单独的示例库 | ✅ 用技能解决 |
 
 ---
 
-## 新工具链：LLM 工作流（RFC C4）
+## LLM 工作流（RFC C4）
 
-intent-lang 的 CLI 现在提供 5 条与 LLM 协作的稳定工作流，每条都以
+intent-lang 的 CLI 提供下面几条与 LLM 协作的稳定工作流，每条都以
 **JSON artifact** 为接口（schema 见 [`docs/protocol/artifacts.md`](../protocol/artifacts.md)）。
 
 ### 1. 起草 → 验证（draft → check）
@@ -167,12 +167,35 @@ LLM 看到 `precondition.direction` 为 `tighter` 时能用 `excluded` 里的例
 
 ---
 
+### 6. 验收（accept）
+
+```
+*.intent + *.intent.bind.toml → intent accept run --format json → intent.acceptance_report
+  └─ LLM 只起草绑定；测试由工具从子句机械生成
+```
+
+每条没有结论的子句都有 `gap` 原因代码，LLM 据此决定补绑定、补例子还是交给人，
+不要去匹配 `reason` 的文字。`unexercised`、`condition-unknown` 不能说成“通过”。
+
+### 7. 次序问题（explore + replay）
+
+```
+*.intent + *.explore.toml → intent explore --format json → intent.exploration
+  └─ 有反例 → intent replay（用验收绑定）→ intent.replay
+```
+
+把最短序列讲给用户听，问清楚应该怎样，再补规则；补完用 `--without <子句>` 确认去掉它会出反例。
+`none-found` 只对这份设定成立，转述时连同 `limits_hit`、`faults_off`、`not_modeled` 一起说，不要说成“安全”。
+
+---
+
 ## 反勾结原则总结
 
 | 阶段 | 由谁产出 | 由谁验证 |
 |------|---------|---------|
 | `*.intent` 草稿 | LLM A 或人类 | Z3（机械） |
-| 测试代码 | LLM B（必须 ≠ A） | CI runner |
+| 验收绑定 | LLM B（必须 ≠ A） | `intent accept check` + 人工过目 |
+| 测试代码 | 工具从子句生成；手写的由 LLM B 写 | CI runner |
 | 自然语言解释 | 模板（不是 LLM） | 人类 stakeholder |
 | 迁移文档 | 模板 + LLM C | 人类 reviewer |
 

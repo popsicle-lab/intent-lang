@@ -2,6 +2,9 @@
 
 > intent-lang 如何将 PRD 到代码之间的断裂链变成形式化验证链。
 
+> **状态：设计设想。** 文中的 `refines`、`intent test-gen`、`intent export`、`intent audit` 和 `check --audit-prd` / `--refinement` 都没有实现。从需求到测试的链路请用 `intent accept`。
+> 现在能用的功能见[命令速查](../../examples/USAGE.md)。
+
 ---
 
 ## 痛点：从 PRD 到代码的断裂

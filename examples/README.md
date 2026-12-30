@@ -92,6 +92,8 @@ quantifies over records.
 | Question | Command | What to look for |
 | --- | --- | --- |
 | Which billing cases are missing? | `intent coverage examples/requirements/billing.intent` | Combinations of declared dimensions, such as a frozen account and a zero amount. |
+| Can a late release undo a newer stop? | `intent explore examples/explore/estop/estop.intent --without ApplyControl/newer` | Two counterexamples once the rule that refuses old requests is gone. In the 6-step one, for `StopIsNotUndone`, the release arrives last. [Walkthrough](explore/README_en.md) |
+| Were the conditional rules really tested? | `intent accept run examples/acceptance/retention/retention.intent` | `exercised` for each rule in the report. Needs Python and `pytest`. [Walkthrough](acceptance/README_en.md#rules-with-a-condition) |
 | Can a resolved ticket reopen? | `intent symbols examples/requirements/ticket.intent` | Under `lifecycles`, `CustomerRejectResolved` moves the ticket from `Resolved` back to `InProgress`. |
 | Did every reviewed fact make it into the model? | `intent trace examples/dogfood/intent-lang.intent` | The audit matches confirmed facts to clauses in intent-lang's own model. |
 | Can CI check multiple files? | `intent --format json check --strict examples/acceptance` | An `intent.check_report` with file results and program-level checks. |

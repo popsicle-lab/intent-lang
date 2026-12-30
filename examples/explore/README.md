@@ -1,5 +1,7 @@
 # 有界推演示例
 
+[English](README_en.md) · **简体中文** · [示例](../README_zh.md) · [首页](../../README_zh.md)
+
 `intent check` 证明每个操作单独看是对的。这里的两个例子都通过检查，问题出在操作之间：
 消息乱序、重发、迟到。`intent explore` 把允许的次序都走一遍，找出最短的坏序列。
 
@@ -12,8 +14,10 @@
 cd examples/explore/estop
 intent check estop.intent
 intent explore estop.intent                                # 界内没有找到反例
-intent explore estop.intent --without ApplyControl/newer   # 去掉规则：6 步的反例
+intent explore estop.intent --without ApplyControl/newer   # 去掉规则：两个反例
 ```
+
+第一个反例 4 步：该解除的设备还停着。第二个 6 步，正是上面说的问题：该停着的设备动了。
 
 把反例放到真实实现上走一遍（Python、Go、Rust 各有一份实现和绑定，`ESTOP_DEMO_BUGGY=1`
 打开“只听最后收到的”缺陷）：

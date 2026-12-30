@@ -19,18 +19,19 @@ intent Login(user: User, passwordCorrect: Bool) {
 `examples/requirements/` 风格（需求建模风格）：
 
 ```intent
-// 先声明业务安全规则（最高优先级，永不违反）
-safety AuthenticatedUserCannotBeLocked {
-  forall u: User, u.authenticated ==> !u.locked
+// 先声明业务规则（永不违反）
+safety AuthenticatedUserIsNotLocked(user: User) {
+  invariant user.authenticated ==> !user.locked
 }
 
-safety LockoutAfterFiveFailures {
-  forall u: User, u.loginAttempts >= 5 ==> u.locked
+safety LockoutAfterFiveFailures(user: User) {
+  invariant user.loginAttempts >= 5 ==> user.locked
 }
 
-// 业务定理：从规则集合可以推导的高阶性质
-theorem LockedUserStaysLockedUntilReset {
-  forall u: User, u.locked ==> u.loginAttempts >= 5
+// 再说明这些规则为什么存在
+goal "密码不能被无限次尝试" {
+  rationale: "撞库攻击依赖不限次数的登录"
+  realized_by: [AuthenticatedUserIsNotLocked, LockoutAfterFiveFailures]
 }
 ```
 
@@ -53,7 +54,7 @@ theorem LockedUserStaysLockedUntilReset {
 | 给 PM/业务方看的"我们承诺什么" | requirements |
 | 给开发者看的"实现要满足什么" | basics |
 
-**实际项目中两者并用**：先用 requirements 风格钉死最高层不变量，再用 basics 风格描述具体 intent，最后用 theorem 验证两者一致。
+**实际项目中两者并用**：先用 requirements 风格钉死最高层不变量，再用 basics 风格描述具体 intent；`intent check` 会证明每个 intent 都保持这些规则。
 
 ---
 
@@ -63,16 +64,16 @@ theorem LockedUserStaysLockedUntilReset {
 |---|---|
 | [billing.intent](billing.intent) | 计费/账户领域的纯需求建模：goal + safety + theorem + coverage |
 | [access-control.intent](access-control.intent) | 权限模型 + @asis/@tobe 双轨意图 + 完整 goal/coverage 演示 |
+| [ticket.intent](ticket.intent) | 客服工单：`product` 声明与能力分组、`@lifecycle` 状态机、`example`，附 Python 实现与验收绑定。配套 [PRD](../../docs/requirements/ticket-system-prd.md) |
 
 ---
 
-## 新工具链快速上手 (RFC 实现版)
+## 试一试
 
-这两个示例同时展示了 RFC 落地的全部新语法（goal / @asis / @tobe / coverage）
-与全部新工具命令。在仓库根目录构建后试：
+在仓库根目录构建后运行：
 
 ```bash
-cargo build --release
+cargo build --release -p intent-lang-cli
 export PATH=$PWD/target/release:$PATH
 
 intent check     examples/requirements/billing.intent
@@ -80,6 +81,7 @@ intent check     examples/requirements/access-control.intent --include-asis
 intent coverage  examples/requirements/access-control.intent
 intent testspec  examples/requirements/billing.intent
 intent explain   examples/requirements/billing.intent Transfer
+intent symbols   examples/requirements/ticket.intent | jq .lifecycles
 
 # 机读模式（schema 见 docs/protocol/artifacts.md）：
 intent --format json check examples/requirements/billing.intent | jq
@@ -90,6 +92,9 @@ sed 's/amount > 0/amount > 10/' /tmp/v1.intent > /tmp/v2.intent
 intent diff   /tmp/v1.intent /tmp/v2.intent
 intent impact /tmp/v1.intent /tmp/v2.intent
 ```
+
+`billing.intent` 会报一条 `S0015`：`Refund` 用 `sender`、`receiver` 作参数名，而透支规则按名字只约束 `a`，
+所以证明没有覆盖它；工具另外找出了一个让余额变负的例子。
 
 每条命令都接受全局 `--format json|text`；JSON schema 由
 [`docs/protocol/artifacts.md`](../../docs/protocol/artifacts.md) 锁定。

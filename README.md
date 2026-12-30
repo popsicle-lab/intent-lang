@@ -42,6 +42,11 @@ exactly where their rules conflict before anyone writes the checkout code.
 [Download the CLI](docs/DOWNLOAD.md) for Linux, macOS, or Windows and put `intent`
 on your `PATH`. Z3 is included.
 
+> This page describes the main branch. The latest release, 0.5.0, does not have
+> `intent explore`, `intent replay`, `intent diff` between directories, state
+> machines and product data in `intent symbols`, or the `unexercised` status.
+> For those, [build from source](#build-and-contribute).
+
 Save this as `delivery.intent`. Amounts are in whole yuan. A coupon with zero
 threshold and zero discount represents an order without a coupon.
 
@@ -116,19 +121,44 @@ policy, or a billing calculation. Keep the `.intent` file next to the code.
 
 | Question | What to use |
 | --- | --- |
-| Do the rules survive late, reordered or repeated messages? | `intent explore` runs the operations in every order and shows the shortest sequence that breaks a safety rule; `intent replay` runs it against the implementation. |
 | What changed in this pull request? | `intent diff` compares two files or directories and has the solver decide which operations accept or promise more or less, with an example each. `intent impact` lists affected goals and coverage scenarios. |
 | What should we test? | `intent testspec` lists success scenarios and cases that violate each precondition. |
 | What did we miss? | `intent coverage` lists uncovered combinations of [declared dimensions](examples/requirements/billing.intent). `intent check --strict` flags missing examples and unreachable `@lifecycle` states. |
-| Can a tool show goals, rules and state machines? | `intent symbols` exports them as [JSON with source locations](docs/protocol/artifacts.md) for any review UI. This repository does not draw diagrams. |
+| Can a tool show goals, rules and state machines? | `intent symbols` exports the product, its capabilities, goals, rules and state machines as [JSON with source locations](docs/protocol/artifacts.md) for any review UI. This repository does not draw diagrams. |
 | Can CI check a whole directory? | Try `intent --format json check --strict examples/acceptance` from the repository root for a [structured report](docs/protocol/artifacts.md). |
 
-**Does the code follow the rules?** `verified` applies to the model, not the
+### Every step is right, the sequence isn't
+
+Some defects are in no single operation. A platform sends stop, release, stop.
+The network delivers the release last, and the machine starts moving again.
+Each of the three operations followed its rules.
+
+The [emergency stop example](examples/explore/README_en.md) writes this down as
+requirements. `intent explore` lets messages arrive out of order, twice, or not
+at all, tries every order you allow, and prints the shortest sequence that breaks
+a rule. `intent replay` then walks a real implementation through that sequence.
+
+```bash
+cd examples/explore/estop
+intent explore estop.intent                                # no counterexample
+intent explore estop.intent --without ApplyControl/newer   # drop "refuse old requests": counterexample
+```
+
+Finding nothing covers only the setup you described. It doesn't mean the system
+is safe. The report lists the limits reached and the faults left out.
+
+### Does the code follow the rules?
+
+`verified` applies to the model, not the
 implementation. `intent accept check` validates the mapping from operations to
 code. `intent accept gen` writes the tests for inspection. `intent accept run`
 generates and runs them, then reports failures by clause ID. In the
 [transfer demo](examples/acceptance/README_en.md), all three implementations
 can run in one command. A one-unit overcharge points to `TransferSafe/debit`.
+
+A rule like "if A, then B" hasn't been tested if A never happened. The generator
+makes one scenario for each way A can hold. A rule still not triggered is reported
+as `unexercised` and doesn't pass the default strict gate.
 
 ### Working with an AI coding agent
 
@@ -168,4 +198,4 @@ Have a rule that's hard to express or a counterexample you didn't expect?
 `.intent` file and the outcome you expected. Examples, documentation improvements,
 and pull requests are welcome.
 
-[Project scope](docs/lang/POSITIONING.md) · [Language design](docs/lang/DECISIONS.md) · [Editor support](tools/grammar/README.md) · [Changelog](CHANGELOG.md) · [MIT license](Cargo.toml)
+[Output formats and samples](docs/protocol/samples/README.md) · [Project scope](docs/lang/POSITIONING.md) · [Language design](docs/lang/DECISIONS.md) · [Editor support](tools/grammar/README.md) · [Changelog](CHANGELOG.md) · [MIT license](Cargo.toml)
