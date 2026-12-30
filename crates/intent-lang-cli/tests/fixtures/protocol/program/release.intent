@@ -15,6 +15,10 @@ example RetireProduct "退役一个在售产品" {
   expect: { p.status': Retired }
 }
 
+axiom NoNegativeIds {
+  forall a: Int, a >= 0 ==> a + 1 > 0
+}
+
 theorem IdsAreOrdered {
   forall a: Int, a + 1 > a
 }

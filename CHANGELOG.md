@@ -52,7 +52,7 @@ instead of `passed`, and the added scenarios find defects the old ones could not
 - `@lifecycle(initial: A, terminal: B)` states where a life starts and ends.
 - `intent.symbols`: `line` for every declaration and clause, `clauses[].written` (source text), goal
   `id`, `group`, `rationale`, `measure` and `realizers[]` (what each `realized_by` name refers to),
-  `theorems[]`, and the values of examples.
+  `theorems[]`, `axioms[]`, and the values of examples.
 - `@id("…")` on a goal: its identity when the name is reworded. Unique across the program (`E0014`);
   `intent diff` pairs goals by it.
 - `docs/protocol/samples`: real output of every kind of verdict for downstream parsers, with the
@@ -73,8 +73,15 @@ instead of `passed`, and the added scenarios find defects the old ones could not
 - `intent impact` leaves out goals whose operations were only reworded.
 - `old_file` / `new_file` are `old` / `new` in `intent.diff` and `intent.impact`.
 
+### Deprecated
+
+- `intent-lang-visualizer` gets no new features and will be removed once approved. What replaces each of
+  its outputs, and what has no replacement: `docs/visualizer-retirement.md`.
+
 ### Fixed
 
+- The CLI builds outside a git repository, as `cargo install intent-lang-cli` does. The version string
+  needed a commit at compile time.
 - Two enums of one program may share a variant name. Any use of it was an undefined variable
   (`E0003`), in one file or across imports, and bindings would have received the internal
   `Enum__Variant` name.

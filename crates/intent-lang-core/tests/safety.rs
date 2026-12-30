@@ -37,7 +37,8 @@ const RULE: &str = "safety Stopped(d: Device) { invariant d.estop ==> d.motion =
 /// the device what they like.
 #[test]
 fn operations_of_another_file_are_judged_against_the_rule() {
-    let cases: [(&str, &str, Option<(Outcome, &[&str])>); 7] = [
+    type Case<'a> = (&'a str, &'a str, Option<(Outcome, &'a [&'a str])>);
+    let cases: [Case; 7] = [
         (
             "starts moving during an emergency stop",
             "intent Op(dev: Device) { modifies dev.motion  ensure dev.motion' == Moving }",

@@ -228,7 +228,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "2097db9"
+    "commit": "7428d10"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -349,6 +349,7 @@
       "intents": [],
       "safeties": [],
       "theorems": [],
+      "axioms": [],
       "goals": [],
       "examples": [],
       "errors": []
@@ -362,6 +363,7 @@
       "intents": [],
       "safeties": [],
       "theorems": [],
+      "axioms": [],
       "goals": [
         {
           "id": "product-lifecycle",
@@ -448,6 +450,7 @@
       ],
       "safeties": [],
       "theorems": [],
+      "axioms": [],
       "goals": [],
       "examples": [],
       "errors": []
@@ -524,9 +527,17 @@
       "theorems": [
         {
           "name": "IdsAreOrdered",
-          "line": 18,
+          "line": 22,
           "annotations": [],
           "written": "forall a: Int, a + 1 > a"
+        }
+      ],
+      "axioms": [
+        {
+          "name": "NoNegativeIds",
+          "line": 18,
+          "annotations": [],
+          "written": "forall a: Int, a >= 0 ==> a + 1 > 0"
         }
       ],
       "goals": [],
@@ -582,7 +593,7 @@
 | `files[].goals[].kind` / `group` | `@capability("组名")` / `@guardrail("组名")` 的种类与组名；没有标注时都是 `null`，不推测 |
 | `files[].goals[].rationale` / `measure` | 没写是 `null`，写了空字符串是 `""` |
 | `files[].goals[].realizers[]` | `realized_by` 的每一项在给定路径里指向哪个声明：`kind` 是 `intent` \| `safety` \| `theorem`；`declared_in[]` 是声明的位置。空数组是没有找到（给单个文件时，声明可能在别的文件里），多于一个是重名，这两种情况 `kind` 为 `null` |
-| `files[].theorems[]`、`files[].examples[]` | `written` 是定理内容的原文；例子的 `given`、`expect` 是 `{path, value}` 数组 |
+| `files[].theorems[]`、`axioms[]`、`examples[]` | `written` 是定理、公理内容的原文；公理是未经证明的假设，展示时要和定理分开；例子的 `given`、`expect` 是 `{path, value}` 数组 |
 | `files[].errors` | 解析导入时的错误（`E0010`–`E0014`）；有错误时仍列出能列出的声明 |
 
 ---

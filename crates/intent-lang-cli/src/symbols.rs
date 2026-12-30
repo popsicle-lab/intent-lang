@@ -29,6 +29,7 @@ pub struct FileSymbols {
     pub intents: Vec<Value>,
     pub safeties: Vec<Value>,
     pub theorems: Vec<Value>,
+    pub axioms: Vec<Value>,
     pub goals: Vec<Value>,
     pub examples: Vec<Value>,
     /// Resolution errors (E0010–E0014); symbols are still listed.
@@ -212,6 +213,7 @@ fn file_symbols(r: &ResolvedFile, all: &Realizers) -> FileSymbols {
         intents: vec![],
         safeties: vec![],
         theorems: vec![],
+        axioms: vec![],
         goals: vec![],
         examples: vec![],
         errors: r
@@ -315,6 +317,12 @@ fn file_symbols(r: &ResolvedFile, all: &Realizers) -> FileSymbols {
                 "line": at,
                 "annotations": annotations_json(&t.annotations),
                 "written": written_text(&t.body.span),
+            })),
+            (Declaration::Axiom(a), _) => out.axioms.push(json!({
+                "name": a.name,
+                "line": at,
+                "annotations": annotations_json(&a.annotations),
+                "written": written_text(&a.body.span),
             })),
             (Declaration::Goal(g), _) => {
                 let mark = goal_mark(g);

@@ -209,15 +209,7 @@ enum GateModeArg {
 }
 
 /// `0.3.0 (4f0b780)` — the commit tells a release build from a build of main.
-const VERSION: &str = match option_env!("INTENT_GIT_COMMIT") {
-    Some(_) => concat!(
-        env!("CARGO_PKG_VERSION"),
-        " (",
-        env!("INTENT_GIT_COMMIT"),
-        ")"
-    ),
-    None => env!("CARGO_PKG_VERSION"),
-};
+const VERSION: &str = env!("INTENT_VERSION");
 
 /// Producer of an artifact.
 #[derive(Serialize, Clone)]
