@@ -417,7 +417,7 @@ pub(crate) struct Case<'a> {
 
 // ── Values ────────────────────────────────────────────────────
 
-struct Model<'a> {
+pub(crate) struct Model<'a> {
     enums: BTreeMap<&'a str, &'a [String]>,
     /// variant → the enums declaring it
     variant_owner: BTreeMap<&'a str, Vec<&'a str>>,
@@ -425,7 +425,7 @@ struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    fn new(prog: &'a Program) -> Self {
+    pub(crate) fn new(prog: &'a Program) -> Self {
         let mut m = Model {
             enums: BTreeMap::new(),
             variant_owner: BTreeMap::new(),
@@ -448,7 +448,7 @@ impl<'a> Model<'a> {
         m
     }
 
-    fn value_ty(&self, ty: &TypeExpr) -> ValueTy {
+    pub(crate) fn value_ty(&self, ty: &TypeExpr) -> ValueTy {
         match ty {
             TypeExpr::Named(n) => match n.as_str() {
                 "Int" => ValueTy::Int,
@@ -461,7 +461,7 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn struct_of(&self, ty: &TypeExpr) -> Option<(&'a str, &'a [Field])> {
+    pub(crate) fn struct_of(&self, ty: &TypeExpr) -> Option<(&'a str, &'a [Field])> {
         match ty {
             TypeExpr::Named(n) => self
                 .structs
@@ -469,6 +469,16 @@ impl<'a> Model<'a> {
                 .map(|(k, v)| (*k, *v)),
             _ => None,
         }
+    }
+
+    /// Variant names of an enum type as declared; none for other types.
+    pub(crate) fn declared_variants(&self, ty: &ValueTy) -> Vec<String> {
+        let ValueTy::Enum(e) = ty else {
+            return Vec::new();
+        };
+        let all = self.enums.get(e.as_str()).copied().unwrap_or_default();
+        let declared = all.iter().map(|v| declared_variant(e, v).to_string());
+        declared.collect()
     }
 
     /// Bindings name variants as the requirements declare them.
@@ -497,7 +507,7 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn default_lit(&self, ty: &ValueTy) -> Lit {
+    pub(crate) fn default_lit(&self, ty: &ValueTy) -> Lit {
         match ty {
             ValueTy::Int => Lit::Int(0),
             ValueTy::Bool => Lit::Bool(false),
@@ -511,7 +521,7 @@ impl<'a> Model<'a> {
     }
 
     /// A Z3 model value (`-3`, `true`, `"ab"`, `Pending`) of type `ty`.
-    fn model_lit(&self, raw: &str, ty: &ValueTy) -> Result<Lit, Untranslatable> {
+    pub(crate) fn model_lit(&self, raw: &str, ty: &ValueTy) -> Result<Lit, Untranslatable> {
         let t = raw.trim();
         let bad = || {
             Untranslatable::new(format!(

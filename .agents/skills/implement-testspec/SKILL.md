@@ -114,6 +114,22 @@ teardown = "{world}.close().await"      # 每个测试结束时调用，断言�
 async = true                            # Python 用 asyncio.run，Rust 用 #[tokio::test]；go-test 不支持
 ```
 
+有推演反例（`intent --format json explore` 的输出）时，用同一份绑定放到实现上逐步执行：
+
+```bash
+intent replay trace.json --binding <绑定>
+```
+
+`reproduced` 是实现也会坏，修实现；`not-reproduced` 时看 `first_divergence`，确认实现是因为
+拒绝了坏的那一步才没有坏。消息先后、重发、丢失不用配置；轨迹里有断线、重连时绑定要写
+（装配函数让被测实现真的断开）：
+
+```toml
+[environment]
+disconnect = "accept::cut({channel})"   # {channel} 是通道名字符串
+reconnect = "accept::mend({channel})"
+```
+
 约束：声明式、无控制流——binding 是数据不是程序。ensure 引用的每个状态路径
 都要有 `state.*` 条目，否则该子句降级为人工项。
 故意不做机器验收的 intent 显式登记，写明原因：

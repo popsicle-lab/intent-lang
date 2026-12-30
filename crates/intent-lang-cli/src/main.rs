@@ -2,6 +2,7 @@ mod accept;
 mod check;
 mod explore;
 mod facts;
+mod replay;
 mod symbols;
 
 use std::path::PathBuf;
@@ -121,6 +122,20 @@ enum Commands {
         #[arg(long, value_name = "CLAUSE")]
         without: Vec<String>,
     },
+    /// Run the counterexamples of `intent explore` against an implementation,
+    /// step by step, through its acceptance binding
+    Replay {
+        /// Output of `intent --format json explore`
+        trace: PathBuf,
+        /// Defaults to <file>.bind.toml
+        #[arg(long)]
+        binding: Option<PathBuf>,
+        /// Replay only the counterexample to this rule
+        #[arg(long)]
+        rule: Option<String>,
+        #[arg(long, default_value = "intent-replay")]
+        out: PathBuf,
+    },
     /// Executable acceptance pipeline (RFC: executable-acceptance)
     Accept {
         #[command(subcommand)]
@@ -231,6 +246,10 @@ fn schema_version(kind: &str) -> u32 {
     }
 }
 
+/// Exit code of [`fail`]. For the commands that search for a counterexample 1
+/// means that they found one, so they set 2.
+static FAILURE_EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+
 static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
 
 /// Serialize an artifact: `kind`, `schema_version` and `tool` first, then
@@ -282,13 +301,19 @@ pub(crate) fn fail(
             file.display()
         );
     }
-    process::exit(1);
+    process::exit(FAILURE_EXIT.load(std::sync::atomic::Ordering::Relaxed));
 }
 
 fn main() {
     let cli = Cli::parse();
     let _ = FORMAT.set(cli.format);
 
+    if matches!(
+        cli.command,
+        Commands::Explore { .. } | Commands::Replay { .. }
+    ) {
+        FAILURE_EXIT.store(2, std::sync::atomic::Ordering::Relaxed);
+    }
     match cli.command {
         Commands::Check {
             file,
@@ -335,6 +360,12 @@ fn main() {
             config,
             without,
         } => explore::run(&file, config, &without, cli.format),
+        Commands::Replay {
+            trace,
+            binding,
+            rule,
+            out,
+        } => replay::run(&trace, binding, rule.as_deref(), &out, cli.format),
         Commands::Accept { command } => match command {
             AcceptCommands::Check {
                 file,

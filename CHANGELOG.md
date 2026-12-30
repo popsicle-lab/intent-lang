@@ -30,6 +30,10 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   reports the shortest sequence that breaks a `safety` rule. Four verdicts, none of them "safe";
   `--without <clause>` checks that the search would notice a missing rule. Output:
   `intent.exploration`. Design: `docs/rfc-bounded-exploration.md`; examples: `examples/explore`.
+- **`intent replay`**: runs a counterexample of `intent explore` step by step against an implementation
+  through its acceptance binding (all three adapters), and judges the rule on the values read back.
+  Reports the first step where the implementation does something else. `[environment]` in the binding
+  breaks and restores connections. Output: `intent.replay`.
 - Generated tests record whether a condition on the state afterwards (`x' ==> …`) held, in all three
   adapters. Such clauses used to be reported as undetermined; now they count as exercised or fail the
   strict gate as `unexercised`. Scenarios are solved for them too.

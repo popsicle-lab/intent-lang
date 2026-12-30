@@ -106,7 +106,7 @@ intent check --strict delivery.intent
 
 | 评审时想知道什么 | 怎么做 |
 | --- | --- |
-| 消息迟到、乱序、重发时规则还成立吗？ | `intent explore` 把操作的各种次序走一遍，给出破坏安全规则的最短序列。 |
+| 消息迟到、乱序、重发时规则还成立吗？ | `intent explore` 把操作的各种次序走一遍，给出破坏安全规则的最短序列；`intent replay` 把它放到真实实现上执行。 |
 | 这次改动影响了什么？ | `intent diff` 比较两个文件或目录，由求解器判断每个操作的前提收紧还是放宽、承诺变多还是变少，并各给一个例子；`intent impact` 列出受影响的目标和覆盖场景。 |
 | 哪些情况需要测试？ | `intent testspec` 列出正常执行的场景，以及逐条违反前置条件的场景。 |
 | 哪些场景没考虑到？ | `intent coverage` 列出[已声明维度](examples/requirements/billing.intent)中未覆盖的组合。`intent check --strict` 能发现缺少示例、`@lifecycle` 中存在不可达状态等结构问题。 |

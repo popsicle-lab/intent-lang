@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use intent_lang_syntax::ast::*;
 
 use super::config::{Channel as ChannelConfig, Config, InFlight, Literal};
-use super::eval::{compile, Code, Slots, Ty, Value};
+use super::eval::{compile, Code, Env, Slots, Ty, Value};
 use crate::analysis::expr_to_text;
 use crate::condition::rewrite;
 use crate::program::declared_variant;
@@ -93,7 +93,7 @@ pub struct Channel {
     pub lose: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scope {
     Always,
@@ -237,15 +237,15 @@ fn check_fields(
     Ok(())
 }
 
-impl Model {
-    /// `without`: clause IDs left out of the operations.
-    pub fn new(prog: &Program, config: &Config, without: &[String]) -> Result<Self, Unsupported> {
+/// Objects, and every leaf with the name of its object.
+type Layout = (Vec<Object>, Vec<(String, Leaf)>);
+
+impl<'a> Types<'a> {
+    fn new(prog: &'a Program) -> Self {
         let mut types = Types {
             structs: BTreeMap::new(),
             enums: BTreeMap::new(),
         };
-        let mut intents: BTreeMap<&str, &IntentDecl> = BTreeMap::new();
-        let mut safeties: BTreeMap<&str, &SafetyDecl> = BTreeMap::new();
         for d in &prog.declarations {
             match &d.node {
                 Declaration::Type(t) => {
@@ -254,6 +254,127 @@ impl Model {
                 Declaration::Enum(e) => {
                     types.enums.insert(e.name.clone(), e.variants.clone());
                 }
+                _ => {}
+            }
+        }
+        types
+    }
+
+    /// Objects laid out one after the other, with their leaves.
+    fn layout(
+        &self,
+        objects: impl Iterator<Item = (String, String)>,
+    ) -> Result<Layout, Unsupported> {
+        let mut out = Vec::new();
+        let mut leaves = Vec::new();
+        for (name, ty) in objects {
+            let own = self.leaves(&TypeExpr::Named(ty.clone()))?;
+            out.push(Object {
+                name: name.clone(),
+                ty,
+                base: leaves.len(),
+            });
+            leaves.extend(own.into_iter().map(|l| (name.clone(), l)));
+        }
+        Ok((out, leaves))
+    }
+
+    /// A value as [`Model::show`] writes it.
+    fn read(&self, text: &str, leaf: &Leaf) -> Option<Value> {
+        let literal = match &leaf.ty {
+            Ty::Bool => Literal::Bool(text.parse().ok()?),
+            Ty::Int => Literal::Int(text.parse().ok()?),
+            Ty::Text => Literal::Text(text.strip_prefix('"')?.strip_suffix('"')?.to_string()),
+            Ty::Enum(_) => Literal::Text(text.to_string()),
+        };
+        self.value(&literal, leaf, "").ok()
+    }
+}
+
+/// A safety rule over named objects, for values that were observed.
+pub struct Rule<'a> {
+    types: Types<'a>,
+    leaves: Vec<(String, Leaf)>,
+    code: Code,
+}
+
+impl<'a> Rule<'a> {
+    pub fn new(
+        prog: &'a Program,
+        objects: &BTreeMap<String, String>,
+        id: &str,
+        binding: &BTreeMap<String, String>,
+    ) -> Result<Self, Unsupported> {
+        let types = Types::new(prog);
+        let (objects, leaves) =
+            types.layout(objects.iter().map(|(n, t)| (n.clone(), t.clone())))?;
+        let name = id.split('/').next().unwrap_or(id);
+        let safety = prog.declarations.iter().find_map(|d| match &d.node {
+            Declaration::Safety(s) if s.name == name => Some(s),
+            _ => None,
+        });
+        let safety = safety.ok_or_else(|| format!("no safety `{name}` in the requirements"))?;
+        let code = property(safety, Scope::Always, &objects, &leaves, &types)?
+            .into_iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.instances.into_iter().find(|(b, _)| b == binding))
+            .map(|(_, code)| code)
+            .ok_or_else(|| format!("`{id}` does not apply to these objects"))?;
+        Ok(Rule {
+            types,
+            leaves,
+            code,
+        })
+    }
+
+    pub fn holds(
+        &self,
+        before: &BTreeMap<String, String>,
+        after: &BTreeMap<String, String>,
+    ) -> Result<bool, Unsupported> {
+        let mut reads = vec![false; self.leaves.len()];
+        mark_all(&self.code, &mut reads);
+        let relation = mentions_post(&self.code);
+        let values = |observed: &BTreeMap<String, String>| {
+            let mut out = Vec::new();
+            for ((object, leaf), read) in self.leaves.iter().zip(&reads) {
+                let path = join(object, &leaf.path);
+                let value = observed.get(&path).map(|t| (t, self.types.read(t, leaf)));
+                out.push(match value {
+                    Some((_, Some(v))) => v,
+                    _ if !read => placeholder(&leaf.ty, &self.types.enums),
+                    Some((t, None)) => {
+                        return Err(format!(
+                            "`{path}` was observed as {t}, which is no value of its type"
+                        ))
+                    }
+                    None => {
+                        return Err(format!(
+                            "the rule needs `{path}`, which the binding cannot read"
+                        ))
+                    }
+                });
+            }
+            Ok(out)
+        };
+        let now = values(after)?;
+        let post: Vec<Option<Value>> = now.iter().cloned().map(Some).collect();
+        let pre = if relation { values(before)? } else { now };
+        self.code.holds(&Env {
+            pre: &pre,
+            post: &post,
+        })
+    }
+}
+
+impl Model {
+    /// `without`: clause IDs left out of the operations.
+    pub fn new(prog: &Program, config: &Config, without: &[String]) -> Result<Self, Unsupported> {
+        let types = Types::new(prog);
+        let mut intents: BTreeMap<&str, &IntentDecl> = BTreeMap::new();
+        let mut safeties: BTreeMap<&str, &SafetyDecl> = BTreeMap::new();
+        for d in &prog.declarations {
+            match &d.node {
                 Declaration::Intent(i) => {
                     intents.insert(&i.name, i);
                 }
@@ -264,25 +385,20 @@ impl Model {
             }
         }
 
-        let mut objects = Vec::new();
-        let mut leaves = Vec::new();
-        let mut initial = Vec::new();
+        let configured = config.objects.iter();
+        let (objects, leaves) =
+            types.layout(configured.map(|(name, o)| (name.clone(), o.ty.clone())))?;
         for (name, o) in &config.objects {
-            let what = format!("objects.{name}");
             let own = types.leaves(&TypeExpr::Named(o.ty.clone()))?;
-            check_fields(&o.init, &own, "", &what)?;
-            objects.push(Object {
-                name: name.clone(),
-                ty: o.ty.clone(),
-                base: leaves.len(),
-            });
-            for l in own {
-                let Some(literal) = field(&o.init, &l.path) else {
-                    return Err(format!("{what}: init does not give `{}`", l.path));
-                };
-                initial.push(types.value(literal, &l, &format!("{what}.{}", l.path))?);
-                leaves.push((name.clone(), l));
-            }
+            check_fields(&o.init, &own, "", &format!("objects.{name}"))?;
+        }
+        let mut initial = Vec::new();
+        for (name, l) in &leaves {
+            let what = format!("objects.{name}");
+            let Some(literal) = field(&config.objects[name].init, &l.path) else {
+                return Err(format!("{what}: init does not give `{}`", l.path));
+            };
+            initial.push(types.value(literal, l, &format!("{what}.{}", l.path))?);
         }
 
         let mut channels = Vec::new();
@@ -724,6 +840,33 @@ pub fn join(root: &str, path: &str) -> String {
         root.to_string()
     } else {
         format!("{root}.{path}")
+    }
+}
+
+fn mentions_post(c: &Code) -> bool {
+    match c {
+        Code::Post(_) => true,
+        Code::Const(_) | Code::Pre(_) => false,
+        Code::Not(x) | Code::Neg(x) => mentions_post(x),
+        Code::Bin(l, _, r) => mentions_post(l) || mentions_post(r),
+        Code::Ite(a, b, c) => mentions_post(a) || mentions_post(b) || mentions_post(c),
+    }
+}
+
+/// Slots read before or after.
+fn mark_all(c: &Code, reads: &mut [bool]) {
+    if let Code::Post(s) = c {
+        reads[*s] = true;
+    }
+    mark_reads(c, reads);
+    match c {
+        Code::Not(x) | Code::Neg(x) => mark_all(x, reads),
+        Code::Bin(l, _, r) => {
+            mark_all(l, reads);
+            mark_all(r, reads);
+        }
+        Code::Ite(a, b, c) => [a, b, c].into_iter().for_each(|x| mark_all(x, reads)),
+        Code::Pre(_) | Code::Post(_) | Code::Const(_) => {}
     }
 }
 

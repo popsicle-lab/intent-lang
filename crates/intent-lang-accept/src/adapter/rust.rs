@@ -13,13 +13,15 @@ use std::process::Command;
 use intent_lang_syntax::ast::BinOp;
 
 use super::{
-    binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, snapshot_var,
-    target_dir, violation, CaseCx, Lang, RunError, RunRequest, OBSERVED_ENV,
+    binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, replay_call,
+    replay_read, snapshot_var, target_dir, violation, CaseCx, Lang, RunError, RunRequest,
+    OBSERVED_ENV,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{
     Case, Expect, GenError, GenRequest, InitValue, Lit, TExpr, Untranslatable, ValueTy,
 };
+use crate::replay::{Read, ReplayPlan, Var};
 use crate::report::TestResult;
 
 pub(crate) struct Rust;
@@ -104,6 +106,41 @@ fn snapshot(cx: &CaseCx, prefix: &str) -> Vec<String> {
 
 fn fail(message: String) -> String {
     format!("return Err(String::from({message}));")
+}
+
+/// The test function `name`: `lines`, then the fixture around `body`, which
+/// may leave early with `return Err(message)`.
+fn function(b: &Binding, name: &str, mut lines: Vec<String>, mut body: Vec<String>) -> String {
+    body.push("Ok(())".to_string());
+
+    let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
+    if let Some(f) = &b.fixture {
+        lines.push(format!("let mut world = {};", f.setup));
+    }
+    if is_async {
+        lines.push("let outcome: Result<(), String> = async {".to_string());
+        lines.extend(body.into_iter().map(|l| format!("    {l}")));
+        lines.push("}".to_string());
+        lines.push(".await;".to_string());
+    } else {
+        lines.push("let outcome = (|| -> Result<(), String> {".to_string());
+        lines.extend(body.into_iter().map(|l| format!("    {l}")));
+        lines.push("})();".to_string());
+    }
+    if let Some(teardown) = b.fixture.as_ref().and_then(|f| f.teardown.as_ref()) {
+        let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
+        lines.push(format!("{td};"));
+    }
+    lines.push("if let Err(message) = outcome {".to_string());
+    lines.push("    panic!(\"{message}\");".to_string());
+    lines.push("}".to_string());
+
+    let header = if is_async {
+        format!("#[tokio::test]\nasync fn {name}() {{\n")
+    } else {
+        format!("#[test]\nfn {name}() {{\n")
+    };
+    format!("{header}{}}}\n\n", indent(&lines, 1, "    "))
 }
 
 impl Lang for Rust {
@@ -193,37 +230,107 @@ impl Lang for Rust {
                 }
             }
         }
-        body.push("Ok(())".to_string());
+        Ok(function(
+            b,
+            name,
+            vec![format!("// {}", case.comment)],
+            body,
+        ))
+    }
 
-        let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
-        let mut lines = vec![format!("// {}", case.comment)];
-        if let Some(f) = &b.fixture {
-            lines.push(format!("let mut world = {};", f.setup));
-        }
-        if is_async {
-            lines.push("let outcome: Result<(), String> = async {".to_string());
-            lines.extend(body.into_iter().map(|l| format!("    {l}")));
-            lines.push("}".to_string());
-            lines.push(".await;".to_string());
-        } else {
-            lines.push("let outcome = (|| -> Result<(), String> {".to_string());
-            lines.extend(body.into_iter().map(|l| format!("    {l}")));
-            lines.push("})();".to_string());
-        }
-        if let Some(teardown) = b.fixture.as_ref().and_then(|f| f.teardown.as_ref()) {
-            let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
-            lines.push(format!("{td};"));
-        }
-        lines.push("if let Err(message) = outcome {".to_string());
-        lines.push("    panic!(\"{message}\");".to_string());
-        lines.push("}".to_string());
+    fn replay_path(&self, req: &GenRequest) -> PathBuf {
+        target_dir(req)
+            .join("tests")
+            .join(format!("{}_replay.rs", binding_stem(req.binding_file)))
+    }
 
-        let header = if is_async {
-            format!("#[tokio::test]\nasync fn {name}() {{\n")
-        } else {
-            format!("#[test]\nfn {name}() {{\n")
+    fn render_replay(
+        &self,
+        b: &Binding,
+        name: &str,
+        plan: &ReplayPlan,
+    ) -> Result<String, Untranslatable> {
+        let vars = |vars: &[Var]| -> Result<Vec<String>, Untranslatable> {
+            vars.iter()
+                .map(|v| {
+                    let value = init_expr(b, &v.value, &|l| lit(b, l))?;
+                    let var = ident(&v.name);
+                    Ok(match &v.value {
+                        InitValue::Scalar(Lit::Int(_)) => format!("let {var}: i64 = {value};"),
+                        _ => format!("let mut {var} = {value};"),
+                    })
+                })
+                .collect()
         };
-        Ok(format!("{header}{}}}\n\n", indent(&lines, 1, "    ")))
+        let reads = |n: usize, reads: &[Read]| -> Result<Vec<String>, Untranslatable> {
+            reads
+                .iter()
+                .map(|r| {
+                    let value = replay_read(b, r, ident(&r.var));
+                    let shown = match &r.ty {
+                        ValueTy::Int => format!("(({value}) as i64).to_string()"),
+                        ValueTy::Str => format!("format!(\"\\\"{{}}\\\"\", {value})"),
+                        ValueTy::Enum(e) => {
+                            let mut out = format!("{{ let v = {value}; ");
+                            for v in &r.variants {
+                                let l = enum_from_binding(b, Some(e), v)?;
+                                out.push_str(&format!("if v == {l} {{ {} }} else ", quote(v)));
+                            }
+                            out + "{ \"unknown\" } }.to_string()"
+                        }
+                        _ => format!("({value}).to_string()"),
+                    };
+                    let path = quote(&r.path);
+                    Ok(format!(
+                        "intent_record(&[\"value\", \"{n}\", {path}, &{shown}]);"
+                    ))
+                })
+                .collect()
+        };
+        let mut body = vars(&plan.objects)?;
+        body.extend(reads(0, &plan.reads)?);
+        for s in &plan.steps {
+            let outcome = |what: &str| {
+                format!(
+                    "intent_record(&[\"outcome\", \"{}\", {}]);",
+                    s.n,
+                    quote(what)
+                )
+            };
+            body.push(format!("// {}. {}", s.n, s.comment));
+            body.extend(vars(&s.vars)?);
+            if let Some(c) = &s.call {
+                let call = replay_call(b, c, &ident);
+                match c.reject {
+                    None => {
+                        body.push(format!("{call};"));
+                        body.push(outcome("applied"));
+                    }
+                    Some(RejectSignal::Err { pattern }) => {
+                        body.push(format!("let result = {call};"));
+                        body.push(format!("if matches!(result, Err({pattern})) {{"));
+                        body.push(format!("    {}", outcome("rejected")));
+                        body.push("} else if result.is_err() {".to_string());
+                        let other = "an error other than the rejection";
+                        body.push(format!("    {}", outcome(other)));
+                        body.push(format!("    {}", fail(quote(other))));
+                        body.push("} else {".to_string());
+                        body.push(format!("    {}", outcome("applied")));
+                        body.push("}".to_string());
+                    }
+                    Some(other) => {
+                        return Err(Untranslatable::new(format!(
+                            "reject_signal of the `{}` adapter",
+                            other.adapter()
+                        )))
+                    }
+                }
+            }
+            body.extend(reads(s.n, &plan.reads)?);
+            body.extend(reads(s.n, &s.reads)?);
+        }
+        body.push("intent_record(&[\"end\"]);".to_string());
+        Ok(function(b, name, vec!["// replay".to_string()], body))
     }
 
     fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError> {
@@ -236,6 +343,19 @@ impl Lang for Rust {
                  let file = std::fs::OpenOptions::new().create(true).append(true).open(path);\n    \
                  if let Ok(mut f) = file {{\n        \
                  let _ = f.write_all(format!(\"{{test}}\\t{{clause}}\\t{{branch}}\\t{{}}\\n\", held as u8).as_bytes());\n    \
+                 }}\n}}\n\n",
+                quote(OBSERVED_ENV)
+            )
+        } else if cases.contains("intent_record(") {
+            format!(
+                "/// What the replay saw; `intent replay` reads it.\n\
+                 fn intent_record(fields: &[&str]) {{\n    \
+                 use std::io::Write;\n    \
+                 let Some(path) = std::env::var_os({}) else {{ return }};\n    \
+                 let file = std::fs::OpenOptions::new().create(true).append(true).open(path);\n    \
+                 if let Ok(mut f) = file {{\n        \
+                 let line = fields.join(\"\\t\").replace('\\n', \"\\\\n\");\n        \
+                 let _ = f.write_all((line + \"\\n\").as_bytes());\n    \
                  }}\n}}\n\n",
                 quote(OBSERVED_ENV)
             )

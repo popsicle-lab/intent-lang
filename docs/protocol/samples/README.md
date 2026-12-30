@@ -35,6 +35,8 @@
 | `explore/violated` | 1 | 去掉次序检查：停止、解除、停止，解除最后才到。每一步有消息、状态变化和还在路上的消息 |
 | `explore/exhausted` | 2 | 状态数到了上限，搜索没有做完：`resource-exhausted`，不是没有找到 |
 | `explore/unsupported` | 2 | 操作的结果没有写清楚，推演不了：`unsupported`，`reason` 写明缺什么 |
+| `replay/reproduced` | 1 | 有缺陷的实现走完 `explore/violated` 的轨迹，规则被违反：`reproduced`，每一步都有实现的观察值 |
+| `replay/not-reproduced` | 0 | 修好的实现拒绝了迟到的解除：规则成立，`first_divergence` 指出它在哪一步和轨迹分开 |
 
 ## 怎么读验收报告
 
@@ -53,6 +55,10 @@
 ## 怎么读推演结果
 
 `verdict` 四种，只有 `violated` 和 `none-found` 是搜索做完的结论。`none-found` 只对这份设定成立，展示时要连同 `bounds`、`limits_hit`、`faults_off`、`not_modeled` 一起给出；`properties[].checked` 为 0 的性质从没检查过。`fingerprint` 相同才是同一份模型。
+
+## 怎么读回放结果
+
+`reproduced` 与 `not-reproduced` 之外都没有结论。`first_divergence` 不是错误：修好的实现本来就该和坏的轨迹分开。`steps[].observed` 是实现的实测值，可以单独留证。
 
 ## 怎么读规格对比
 

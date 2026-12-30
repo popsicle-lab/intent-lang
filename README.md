@@ -116,7 +116,7 @@ policy, or a billing calculation. Keep the `.intent` file next to the code.
 
 | Question | What to use |
 | --- | --- |
-| Do the rules survive late, reordered or repeated messages? | `intent explore` runs the operations in every order and shows the shortest sequence that breaks a safety rule. |
+| Do the rules survive late, reordered or repeated messages? | `intent explore` runs the operations in every order and shows the shortest sequence that breaks a safety rule; `intent replay` runs it against the implementation. |
 | What changed in this pull request? | `intent diff` compares two files or directories and has the solver decide which operations accept or promise more or less, with an example each. `intent impact` lists affected goals and coverage scenarios. |
 | What should we test? | `intent testspec` lists success scenarios and cases that violate each precondition. |
 | What did we miss? | `intent coverage` lists uncovered combinations of [declared dimensions](examples/requirements/billing.intent). `intent check --strict` flags missing examples and unreachable `@lifecycle` states. |

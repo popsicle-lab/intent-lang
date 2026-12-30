@@ -17,6 +17,7 @@ use crate::binding::{fill_template, Adapter, Binding, OpBinding};
 use crate::codegen::{
     slug, Case, GenError, GenRequest, InitValue, Lit, Manifest, StatePath, Untranslatable,
 };
+use crate::replay::ReplayPlan;
 use crate::report::{Observed, TestResult};
 
 /// What a case renderer may read besides the case itself.
@@ -36,6 +37,15 @@ pub(crate) trait Lang: Sync {
     /// The whole test file around the rendered cases.
     fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError>;
     fn run(&self, run: &RunRequest) -> Result<Vec<TestResult>, RunError>;
+    fn replay_path(&self, req: &GenRequest) -> PathBuf;
+    /// One test that runs `plan` and records what it sees, see
+    /// `crate::replay`; goes through [`Lang::file`] like the cases.
+    fn render_replay(
+        &self,
+        binding: &Binding,
+        name: &str,
+        plan: &ReplayPlan,
+    ) -> Result<String, Untranslatable>;
 }
 
 pub(crate) fn lang(adapter: Adapter) -> &'static dyn Lang {
@@ -145,6 +155,60 @@ pub fn run_tests(manifest: &Manifest, out_dir: &Path) -> Result<Vec<TestResult>,
         });
     }
     Ok(results)
+}
+
+/// Run the generated replay: what it recorded, and how the test failed.
+pub(crate) fn run_replay(
+    lang: &dyn Lang,
+    name: &str,
+    test_file: &Path,
+    out_dir: &Path,
+) -> Result<(String, Option<String>), RunError> {
+    let resolve = |source| RunError::Resolve {
+        path: out_dir.to_path_buf(),
+        source,
+    };
+    std::fs::create_dir_all(out_dir).map_err(resolve)?;
+    let record = out_dir.canonicalize().map_err(resolve)?.join("replay.tsv");
+    // Left over from an earlier run; there may be none.
+    let _ = std::fs::remove_file(&record);
+    let results = lang.run(&RunRequest {
+        test_file,
+        out_dir,
+        observed: &record,
+        test_names: vec![name],
+    })?;
+    let failure = results.into_iter().find_map(|r| r.failure);
+    Ok((
+        std::fs::read_to_string(&record).unwrap_or_default(),
+        failure,
+    ))
+}
+
+/// A call template with the variables of a replay filled in.
+pub(crate) fn replay_call(
+    binding: &Binding,
+    call: &crate::replay::Call,
+    ident: &dyn Fn(&str) -> String,
+) -> String {
+    let mut fills: BTreeMap<&str, String> = call
+        .args
+        .iter()
+        .map(|(p, v)| (p.as_str(), ident(v)))
+        .collect();
+    if binding.fixture.is_some() {
+        fills.insert("world", "world".to_string());
+    }
+    fill_template(call.template, &fills)
+}
+
+/// A read template of a replay.
+pub(crate) fn replay_read(binding: &Binding, r: &crate::replay::Read, object: String) -> String {
+    let mut fills = BTreeMap::from([("self", object)]);
+    if binding.fixture.is_some() {
+        fills.insert("world", "world".to_string());
+    }
+    fill_template(&r.template, &fills)
 }
 
 // ── Helpers shared by the renderers ───────────────────────────

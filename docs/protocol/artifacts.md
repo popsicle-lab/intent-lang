@@ -1499,7 +1499,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "76dfa26"
+    "commit": "fd19383"
   },
   "file": "examples/explore/estop/estop.intent",
   "config": "examples/explore/estop/estop.intent.explore.toml",
@@ -1521,6 +1521,12 @@
     "ApplyControl/newer"
   ],
   "not_modeled": [],
+  "objects": {
+    "console1": "Console",
+    "console2": "Console",
+    "device1": "Device",
+    "device2": "Device"
+  },
   "properties": [
     {
       "rule": "StopIsNotUndone/invariant[0]",
@@ -1667,6 +1673,97 @@
 
 ---
 
+## `intent.replay`
+
+**来源**：`intent --format json replay <intent.exploration 的 JSON> [--binding <toml>] [--rule <规则 ID>] [--out <目录>]`，绑定默认是 `<文件>.bind.toml`
+
+**用途**：把推演找到的反例放到真实实现上逐步执行，看实现是不是也会坏；修好之后用同一条轨迹确认。
+
+```json
+{
+  "kind": "intent.replay",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "fd19383"
+  },
+  "file": "examples/explore/estop/estop.intent",
+  "binding": "examples/explore/estop/estop.intent.bind.toml",
+  "adapter": "python-pytest",
+  "fingerprint": "sha256:6344b66b91c353d40eb9b65ba62ed3c785b3d0161372384e864a8b025b06610b",
+  "without": [
+    "ApplyControl/newer"
+  ],
+  "replays": [
+    {
+      "rule": "LastCommandWins/invariant[0]",
+      "verdict": "not-reproduced",
+      "reason": null,
+      "holds": true,
+      "violated_at": null,
+      "first_divergence": {
+        "step": 4,
+        "path": "outcome",
+        "expected": "applied",
+        "observed": "rejected"
+      },
+      "unobserved": [],
+      "initial": [
+        {
+          "path": "console1.seq",
+          "value": "0"
+        }
+      ],
+      "steps": [
+        {
+          "n": 1,
+          "kind": "action",
+          "operation": "PressStop",
+          "expected_outcome": "applied",
+          "observed_outcome": "applied",
+          "observed": [
+            {
+              "path": "console1.seq",
+              "value": "1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+需求与设定的内容和 `fingerprint` 对不上时不执行，要重新推演。不写 `--rule` 时回放全部 `property` 反例，`replays[]` 每条一份。`without` 照抄推演结果：不为空时，轨迹来自故意去掉规则的需求，正确的实现本来就该和它分歧。
+
+| `verdict` | 含义 |
+|---|---|
+| `reproduced` | 实现走完轨迹，规则被违反；`violated_at` 是第几步之后 |
+| `not-reproduced` | 实现走完轨迹，规则成立。只说明这条轨迹上没有问题 |
+| `unsupported` | 绑定执行不了或读不到需要的状态，`reason` 写明缺什么。例如轨迹里有断线，绑定却没有 `[environment]` |
+| `error` | 实现中途抛出了不是拒绝信号的错误，没有走完 |
+
+| 字段 | 说明 |
+|---|---|
+| `holds` | 用实现的观察值重新计算的规则真假；没有结论时为 `null` |
+| `first_divergence` | 实现第一次和轨迹不一致的地方：`step`（0 是起点）、`path`（字段，或 `outcome` 表示执行还是拒绝）、`expected`、`observed`。没有分歧为 `null`。分歧本身不是错误，之后的步骤照样执行 |
+| `unobserved[]` | 绑定读不到、所以没有比较的字段 |
+| `initial[]`、`steps[].observed[]` | 从实现读回的全部字段。都是实测值，不用模型的值代替 |
+| `steps[].expected_outcome`、`observed_outcome` | `applied` \| `rejected`；不是操作的步骤为 `null` |
+
+消息的先后、重发、丢失由回放程序控制：没有交给实现就是没送到。断线与重连要实现配合，在绑定里写：
+
+```toml
+[environment]
+disconnect = "demo.cut({channel})"
+reconnect = "demo.mend({channel})"
+```
+
+生成的程序执行后移到 `<out>/<绑定名>/`，以 `.txt` 结尾，不留在实现的测试目录里。
+
+---
+
 ## `intent.binding_check`
 
 **来源**：`intent --format json accept check <文件> [--binding <toml>] [--coverage <junit.xml|json>]... [--strict]`
@@ -1759,7 +1856,8 @@
 | `symbols` | 生成成功 | 根文件无法加载 | — |
 | `parse` | 解析成功 | 解析失败 | — |
 | `coverage`、`diff`、`impact`、`testspec`、`explain`、`trace` | 生成成功 | 文件无法加载、导入有错、名字不存在 | — |
-| `explore` | 界内没有反例 | 有反例，或文件无法加载 | 搜索没有做完、推演不了、设定有错 |
+| `explore` | 界内没有反例 | 有反例 | 搜索没有做完、推演不了、设定有错、文件无法加载 |
+| `replay` | 全部轨迹走完，规则都成立 | 实现违反了规则 | 有轨迹执行不了或判断不了、轨迹已过期、文件无法加载 |
 | `accept check` | 绑定与需求一致 | 有错误级发现 | 绑定文件读不了 |
 | `accept gen` | 生成成功 | 文件无法加载 | 类型检查错误、绑定非法或 `accept check` 有错误 |
 | `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误 |

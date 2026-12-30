@@ -11,4 +11,5 @@ pub mod binding;
 pub mod check;
 pub mod codegen;
 pub mod coverage;
+pub mod replay;
 pub mod report;

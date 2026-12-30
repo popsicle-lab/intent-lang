@@ -50,7 +50,7 @@ fn samples_are_what_the_commands_print() {
             .iter()
             .map(|a| a.as_str().unwrap())
             .collect();
-        if args[0] == "accept" && !pytest {
+        if ["accept", "replay"].contains(&args[0]) && !pytest {
             eprintln!("skipping {name}: python3/pytest not available");
             continue;
         }

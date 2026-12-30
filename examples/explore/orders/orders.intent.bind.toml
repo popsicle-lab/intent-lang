@@ -1,0 +1,41 @@
+# python-pytest binding of orders.intent, for `intent accept run` and
+# `intent replay`.
+
+[meta]
+intent_file = "orders.intent"
+adapter = "python-pytest"
+target = "orders_demo"
+name = "python"
+
+[types.Order]
+construct = "orders_demo.Order({stage})"
+
+[types.Shipment]
+construct = "orders_demo.Shipment({parcels})"
+
+[types.ShipRequest]
+construct = "orders_demo.ShipRequest({parcels})"
+
+[state."Order.stage"]
+read = "{self}.stage"
+
+[state."Shipment.parcels"]
+read = "{self}.parcels"
+
+[state."ShipRequest.parcels"]
+read = "{self}.parcels"
+
+[ops.Pay]
+call = "orders_demo.pay({o}, {r})"
+reject_signal = "raises"
+error_type = "orders_demo.Refused"
+
+[ops.Cancel]
+call = "orders_demo.cancel({o}, {s})"
+reject_signal = "raises"
+error_type = "orders_demo.Refused"
+
+[ops.Ship]
+call = "orders_demo.ship({o}, {s}, {r})"
+reject_signal = "raises"
+error_type = "orders_demo.Refused"

@@ -4,7 +4,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "76dfa26"
+    "commit": "fd19383"
   },
   "file": "examples/explore/estop/estop.intent",
   "config": "docs/protocol/samples/explore/exhausted.explore.toml",
@@ -29,6 +29,12 @@
   ],
   "without": [],
   "not_modeled": [],
+  "objects": {
+    "console1": "Console",
+    "console2": "Console",
+    "device1": "Device",
+    "device2": "Device"
+  },
   "properties": [
     {
       "rule": "StopIsNotUndone/invariant[0]",
