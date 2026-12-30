@@ -52,6 +52,8 @@ pub enum Declaration {
     Goal(GoalDecl),
     /// `coverage "name" { dimensions: { d1: [...]; d2: [...] } }`
     Coverage(CoverageDecl),
+    /// `product "name" { summary: "…" capability "name": "…" }`
+    Product(ProductDecl),
     /// D5: `example Intent "title" { given: {...} expect: {...} }`
     Example(ExampleDecl),
 }
@@ -227,6 +229,25 @@ pub struct GoalDecl {
     pub measure: Option<String>,
     /// Identifier names of safety/intent declarations that realize this goal
     pub realized_by: Vec<String>,
+}
+
+/// What the program is about. At most one per program; metadata only.
+/// `product`, `summary` and `capability` are contextual: they stay usable as
+/// names everywhere else.
+#[derive(Debug, Clone)]
+pub struct ProductDecl {
+    pub annotations: Vec<Annotation>,
+    pub name: String,
+    pub summary: Option<String>,
+    /// In the order they are meant to be presented.
+    pub capabilities: Vec<Spanned<CapabilityDecl>>,
+}
+
+/// A capability goals refer to with `@capability("…")` / `@guardrail("…")`.
+#[derive(Debug, Clone)]
+pub struct CapabilityDecl {
+    pub name: String,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone)]

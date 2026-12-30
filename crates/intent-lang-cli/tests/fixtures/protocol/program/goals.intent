@@ -1,4 +1,13 @@
+product "产品目录" {
+  summary: "登记产品，管理它从草稿到退役"
+  capability "生命周期": "登记、发布与退役"
+}
+
+@id("product-lifecycle")
+@capability("生命周期")
 goal "产品可以完整走完生命周期" {
   rationale: "目录里只有当前产品"
-  realized_by: [CreateProduct, PublishProduct, RetireProduct]
+  measure: "没有产品停在草稿超过一周"
+  stakeholder: ["目录管理员"]
+  realized_by: [CreateProduct, PublishProduct, RetireProduct, RetiredHasNoStock]
 }

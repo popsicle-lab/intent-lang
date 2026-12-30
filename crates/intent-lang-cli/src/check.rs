@@ -207,6 +207,11 @@ fn check_file(
         r.own_decls(),
         &opts.extra_annotations,
     ));
+    if !program_mode {
+        let (found, _) =
+            intent_lang_core::product::check_product(&[r.own_decls()], false, opts.strict);
+        diags.extend(found.into_iter().map(|(_, d)| d));
+    }
     diags.extend(
         check_program_from(prog, r.imported_decls)
             .into_iter()

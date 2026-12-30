@@ -5,3 +5,16 @@ intent RetireProduct(p: catalog.Product) {
   ensure retired: p.status' == Retired
   invariant keeps_id: p.productId' == p.productId
 }
+
+safety RetiredHasNoStock(p: catalog.Product) {
+  invariant p.productId >= 0
+}
+
+example RetireProduct "退役一个在售产品" {
+  given:  { p.productId: 7, p.status: Active }
+  expect: { p.status': Retired }
+}
+
+theorem IdsAreOrdered {
+  forall a: Int, a + 1 > a
+}

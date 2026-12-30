@@ -277,6 +277,41 @@ goal_field ::= "rationale"   ":" STRING
 
 ---
 
+## 6.5.1 产品声明 (Product)
+
+`product` 说明整个程序在讲什么产品、有哪些能力、按什么顺序介绍。可以不写；一个程序最多一个。
+
+```intent
+product "售后工单" {
+  summary: "客户自己提交，客服按时处理"
+  capability "自助售后": "客户从提交到关单"
+  capability "流转协作": "客服接手、转派和升级"
+}
+```
+
+```ebnf
+product_decl ::= annotation* "product" STRING "{" product_item* "}"
+product_item ::= "summary" ":" STRING
+               | "capability" STRING (":" STRING)?
+```
+
+- goal 用 `@capability("能力名")` / `@guardrail("能力名")` 归到某个能力（§6.7.1）。能力的顺序是声明的顺序，与文件名、字母序无关。
+- `product`、`summary`、`capability` 只在这个位置有特殊含义，不是保留字：字段名 `product: Product`、子句标签 `require product: …` 照常可用。
+- 是元数据，不进求解器，加不加都不影响验证结论。文件导入不引入它。
+- 没有 `product`，或 `product` 没有列任何 `capability` 时，下面的检查（重复声明除外）都不做：不要求给 goal 分组。
+
+| 代码 | 含义 | 级别 |
+|---|---|---|
+| `E0016` | 程序里有第二个 `product`，或同一个能力声明了两次 | 错误 |
+| `W0015` | goal 写的能力名没有声明；附上最接近的名字和全部已声明的能力 | 警告；`--strict` 下为错误 |
+| `S0011` | 没有任何 goal 属于这个能力 | 警告（`--strict` 下也是） |
+| `S0012` | 这个能力只有护栏，没有正向目标 | 提示 |
+| `S0013` | goal 没有归到任何能力 | 提示 |
+
+后三项说的是“缺了什么”，只在检查目录时报告：检查单个文件时，缺的可能写在别的文件里。
+
+---
+
 ## 6.6 完备性维度 (Coverage — RFC A3)
 
 `coverage` 块声明应该被规则覆盖的领域维度笛卡尔积。
@@ -331,7 +366,7 @@ intent NewV2(...) { ... }      // 新承诺的目标行为
 
 ## 6.7.1 可视化注解 (@capability / @guardrail / @doc)
 
-这几个注解**不参与 Z3 验证**，只驱动 `intent-lang-visualizer` 的分组与讲解。
+这几个注解**不参与 Z3 验证**，只用来给目标分组、给人看说明；下游从 `intent symbols` 读取。
 
 ```intent
 @capability("自助售后闭环")

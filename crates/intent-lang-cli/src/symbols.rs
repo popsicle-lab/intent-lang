@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use intent_lang_core::analysis::{clause_index, expr_to_text, intent_lifecycle, Lifecycle};
 use intent_lang_core::annotations::{concept_of, goal_id, goal_mark};
+use intent_lang_core::product::the_product;
 use intent_lang_core::program::{
     discover, line_col, resolve_file, Loader, ResolvedFile, SymbolKind,
 };
@@ -344,8 +345,40 @@ fn file_symbols(r: &ResolvedFile, all: &Realizers) -> FileSymbols {
     out
 }
 
+pub struct Symbols {
+    pub program: bool,
+    /// Null without a `product` declaration, and with more than one (then
+    /// `intent check` reports `E0016`).
+    pub product: Value,
+    pub files: Vec<FileSymbols>,
+}
+
+fn product_json(files: &[ResolvedFile]) -> Value {
+    let all = files.iter().flat_map(ResolvedFile::own_decls);
+    let Some((p, span)) = the_product(all) else {
+        return Value::Null;
+    };
+    let file = files
+        .iter()
+        .find(|f| f.own_decls().iter().any(|d| std::ptr::eq(&d.span, span)))
+        .expect("the declaration comes from one of the files");
+    let line = |s: &Span| line_col(&file.source, s.start).0;
+    json!({
+        "name": p.name,
+        "summary": p.summary,
+        "file": crate::display(&file.path),
+        "line": line(span),
+        "annotations": annotations_json(&p.annotations),
+        "capabilities": p.capabilities.iter().map(|c| json!({
+            "name": c.node.name,
+            "description": c.node.description,
+            "line": line(&c.span),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// Symbols of a file or of every file under a directory.
-pub fn collect(path: &Path) -> Result<(bool, Vec<FileSymbols>), String> {
+pub fn collect(path: &Path) -> Result<Symbols, String> {
     let program = path.is_dir();
     let roots = if program {
         discover(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?
@@ -360,6 +393,9 @@ pub fn collect(path: &Path) -> Result<(bool, Vec<FileSymbols>), String> {
         resolved.push(r);
     }
     let all = realizers(&resolved);
-    let files = resolved.iter().map(|r| file_symbols(r, &all)).collect();
-    Ok((program, files))
+    Ok(Symbols {
+        program,
+        product: product_json(&resolved),
+        files: resolved.iter().map(|r| file_symbols(r, &all)).collect(),
+    })
 }

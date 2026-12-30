@@ -4,10 +4,29 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "09ab783"
+    "commit": "dd0c891"
   },
   "mode": "program",
   "root": "docs/protocol/samples/symbols/grouped",
+  "product": {
+    "name": "售后工单",
+    "summary": "客户自己提交，客服按时处理",
+    "file": "docs/protocol/samples/symbols/grouped/tickets.intent",
+    "line": 1,
+    "annotations": [],
+    "capabilities": [
+      {
+        "name": "自助售后",
+        "description": "客户从提交到关单",
+        "line": 3
+      },
+      {
+        "name": "流转协作",
+        "description": "客服接手、转派和升级",
+        "line": 4
+      }
+    ]
+  },
   "files": [
     {
       "file": "docs/protocol/samples/symbols/grouped/tickets.intent",
@@ -15,7 +34,7 @@
       "types": [
         {
           "name": "Ticket",
-          "line": 2,
+          "line": 8,
           "annotations": [],
           "concept": null,
           "fields": [
@@ -38,7 +57,7 @@
       "enums": [
         {
           "name": "Status",
-          "line": 1,
+          "line": 7,
           "annotations": [],
           "concept": null,
           "lifecycle": false,
@@ -52,7 +71,7 @@
       "intents": [
         {
           "name": "Close",
-          "line": 20,
+          "line": 26,
           "lifecycle": "current",
           "annotations": [
             {
@@ -76,7 +95,7 @@
           "clauses": [
             {
               "id": "Close/active",
-              "line": 21,
+              "line": 27,
               "kind": "require",
               "label": "active",
               "else_reject": true,
@@ -86,7 +105,7 @@
             },
             {
               "id": "Close/closed",
-              "line": 22,
+              "line": 28,
               "kind": "ensure",
               "label": "closed",
               "else_reject": false,
@@ -101,7 +120,7 @@
       "safeties": [
         {
           "name": "ClosedIsNotUrgent",
-          "line": 25,
+          "line": 31,
           "annotations": [],
           "params": [
             {
@@ -116,7 +135,7 @@
           "invariants": [
             {
               "id": "ClosedIsNotUrgent/invariant[0]",
-              "line": 26,
+              "line": 32,
               "text": "((t.status == Closed) ==> (t.urgent == false))",
               "written": "t.status == Closed ==> t.urgent == false"
             }
@@ -128,7 +147,7 @@
         {
           "id": "self-service-close",
           "name": "客户能自己关单",
-          "line": 6,
+          "line": 12,
           "annotations": [
             {
               "name": "id",
@@ -160,7 +179,7 @@
               "declared_in": [
                 {
                   "file": "docs/protocol/samples/symbols/grouped/tickets.intent",
-                  "line": 20
+                  "line": 26
                 }
               ]
             }
@@ -169,7 +188,7 @@
         {
           "id": null,
           "name": "已关闭的工单不再加急",
-          "line": 14,
+          "line": 20,
           "annotations": [
             {
               "name": "guardrail",
@@ -193,7 +212,7 @@
               "declared_in": [
                 {
                   "file": "docs/protocol/samples/symbols/grouped/tickets.intent",
-                  "line": 25
+                  "line": 31
                 }
               ]
             }
@@ -204,7 +223,7 @@
         {
           "intent": "Close",
           "title": "关闭一张加急工单",
-          "line": 29,
+          "line": 35,
           "given": [
             {
               "path": "t.status",

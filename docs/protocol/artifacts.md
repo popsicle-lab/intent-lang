@@ -46,8 +46,8 @@
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.5.0",
+    "commit": "dd0c891"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
@@ -132,6 +132,11 @@
       "goals_without_realizer": [],
       "unknown_realizers": [],
       "duplicate_names": [],
+      "product": "产品目录",
+      "unknown_capabilities": [],
+      "capabilities_without_goal": [],
+      "capabilities_with_guardrails_only": [],
+      "goals_without_capability": [],
       "lifecycles": [
         "ProductStatus"
       ],
@@ -145,7 +150,7 @@
   },
   "summary": {
     "files": 4,
-    "verified": 5,
+    "verified": 7,
     "failed": 0,
     "unknown": 0,
     "error": 0,
@@ -153,7 +158,7 @@
     "skipped": 0,
     "asis_skipped": 0,
     "errors": 0,
-    "warnings": 3
+    "warnings": 2
   },
   "ok": true
 }
@@ -172,7 +177,7 @@
 | `files[].results[].counterexample` | `failed` 的 intent / theorem 的反例，每条状态路径一项 `{path, pre, post}`（按路径排序）；`pre` / `post` 是操作前 / 后的值，求解器没约束到的一侧为 `null`（标量入参没有 `post`）。其余结果为 `null` |
 | `files[].structure` | 文件级结构检查的汇总；类型检查失败时没有这一段 |
 | `files[].ok` | 这个文件没有错误级诊断，且所有结果都是 `verified`、`skipped` 或 `asis-skipped`；`--strict` 下 `skipped` 也算不通过（跳过的定理没有被证明） |
-| `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`） |
+| `program.structure` | 程序级汇总：`unclaimed_*`（`S0001`）、`goals_without_realizer`（`S0009`）、`unknown_realizers`（`W0010`）、`duplicate_names`（`E0014`）、生命周期各项（`S0003`–`S0008`）、`product`（产品名，没有或多于一个时为 `null`）、`unknown_capabilities`（`W0015`）、`capabilities_without_goal`（`S0011`）、`capabilities_with_guardrails_only`（`S0012`）、`goals_without_capability`（`S0013`） |
 | `summary` | 按 `status` 计数，外加错误级与警告级诊断的条数 |
 | `ok` | 所有文件 `ok`，且 `program.diagnostics` 里没有错误级诊断。为 `false` 时退出码 1 |
 
@@ -195,10 +200,24 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "09ab783"
+    "commit": "dd0c891"
   },
   "mode": "program",
   "root": "crates/intent-lang-cli/tests/fixtures/protocol/program",
+  "product": {
+    "name": "产品目录",
+    "summary": "登记产品，管理它从草稿到退役",
+    "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/goals.intent",
+    "line": 1,
+    "annotations": [],
+    "capabilities": [
+      {
+        "name": "生命周期",
+        "description": "登记、发布与退役",
+        "line": 3
+      }
+    ]
+  },
   "files": [
     {
       "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
@@ -262,15 +281,24 @@
       "theorems": [],
       "goals": [
         {
-          "id": null,
+          "id": "product-lifecycle",
           "name": "产品可以完整走完生命周期",
-          "line": 1,
-          "annotations": [],
-          "kind": null,
-          "group": null,
+          "line": 8,
+          "annotations": [
+            {
+              "name": "id",
+              "args": [
+                "product-lifecycle"
+              ]
+            }
+          ],
+          "kind": "capability",
+          "group": "生命周期",
           "rationale": "目录里只有当前产品",
-          "measure": null,
-          "stakeholder": [],
+          "measure": "没有产品停在草稿超过一周",
+          "stakeholder": [
+            "目录管理员"
+          ],
           "realized_by": [
             "CreateProduct"
           ],
@@ -340,10 +368,111 @@
       "goals": [],
       "examples": [],
       "errors": []
+    },
+    {
+      "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/release.intent",
+      "imports": [
+        {
+          "path": "./concepts/catalog.intent",
+          "alias": "catalog",
+          "resolved": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent"
+        }
+      ],
+      "types": [],
+      "enums": [],
+      "functions": [],
+      "intents": [
+        {
+          "name": "RetireProduct",
+          "line": 3,
+          "lifecycle": "current",
+          "annotations": [],
+          "params": [
+            {
+              "type": "catalog.Product",
+              "declared_in": {
+                "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+                "name": "Product"
+              },
+              "name": "p"
+            }
+          ],
+          "modifies": null,
+          "clauses": [
+            {
+              "id": "RetireProduct/active",
+              "line": 4,
+              "kind": "require",
+              "label": "active",
+              "else_reject": true,
+              "executability": "machine",
+              "text": "(p.status == Active)",
+              "written": "p.status == catalog.Active"
+            }
+          ],
+          "examples": 1
+        }
+      ],
+      "safeties": [
+        {
+          "name": "RetiredHasNoStock",
+          "line": 9,
+          "annotations": [],
+          "params": [
+            {
+              "type": "catalog.Product",
+              "declared_in": {
+                "file": "crates/intent-lang-cli/tests/fixtures/protocol/program/concepts/catalog.intent",
+                "name": "Product"
+              },
+              "name": "p"
+            }
+          ],
+          "invariants": [
+            {
+              "id": "RetiredHasNoStock/invariant[0]",
+              "line": 10,
+              "text": "(p.productId >= 0)",
+              "written": "p.productId >= 0"
+            }
+          ]
+        }
+      ],
+      "theorems": [
+        {
+          "name": "IdsAreOrdered",
+          "line": 18,
+          "annotations": [],
+          "written": "forall a: Int, a + 1 > a"
+        }
+      ],
+      "goals": [],
+      "examples": [
+        {
+          "intent": "RetireProduct",
+          "title": "退役一个在售产品",
+          "line": 13,
+          "given": [
+            {
+              "path": "p.productId",
+              "value": 7
+            }
+          ],
+          "expect": [
+            {
+              "path": "p.status'",
+              "value": "Retired"
+            }
+          ]
+        }
+      ],
+      "errors": []
     }
   ]
 }
 ```
+
+`product` 是整个程序的 `product` 声明：`name`、`summary`、`file`、`line`、`annotations`，以及按声明顺序排列的 `capabilities[]`（`name`、`description`、`line`；没写的说明与摘要为 `null`）。没有声明时为 `null`；声明了多个时也为 `null`（`intent check` 报 `E0016`），不替作者挑一个。能力的展示顺序以它为准，goal 通过 `group` 归到能力。
 
 | 字段 | 说明 |
 |---|---|
@@ -659,7 +788,7 @@
 | 字段 | 说明 |
 |---|---|
 | `kind` | `added` \| `removed` \| `modified` |
-| `decl_kind` | `intent` \| `safety` \| `theorem`（以下合称操作）\| `goal` \| `type` \| `enum` \| `function` \| `axiom` \| `coverage` |
+| `decl_kind` | `intent` \| `safety` \| `theorem`（以下合称操作）\| `goal` \| `product` \| `type` \| `enum` \| `function` \| `axiom` \| `coverage` |
 | `file` | 声明所在的文件，相对根目录；删除的声明是旧文件，其余是新文件 |
 | `potentially_breaking` | 删除；前提变松；承诺变少；有增有减；判断不了；不再要求拒绝；可改动范围扩大而没有 `ensure` 约束它。只换写法、变严、承诺变多、类型与 goal 的修改都不算 |
 | `details` | `-` / `+` 开头的行，写明改的是什么（`require`、`realized_by`、`field`、`variant`、`modifies`……） |

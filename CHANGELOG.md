@@ -25,6 +25,10 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   `summary.conditions` in `intent.acceptance_report`; `conditions[]` in `intent.acceptance_manifest`.
 - `intent diff` and `intent impact` accept two directories and compare them as programs: a declaration
   counts once however many files import it, and an operation moved to another file is `moved`.
+- `product "name" { summary: "…" capability "name": "…" }`: the product's name, summary and
+  capabilities in presentation order, exported as `product` by `intent symbols`. Optional, at most one
+  per program. `product`, `summary` and `capability` are not reserved words. Checks: `E0016`,
+  `W0015`, `S0011`–`S0013`.
 - `intent.symbols`: `line` for every declaration and clause, `clauses[].written` (source text), goal
   `id`, `group`, `rationale`, `measure` and `realizers[]` (what each `realized_by` name refers to),
   `theorems[]`, and the values of examples.

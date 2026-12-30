@@ -1236,6 +1236,8 @@ pub struct ProgramStructure {
     pub unknown_realizers: Vec<String>,
     pub duplicate_names: Vec<String>,
     #[serde(flatten)]
+    pub product: crate::product::ProductSummary,
+    #[serde(flatten)]
     pub lifecycle: crate::structure::LifecycleSummary,
 }
 
@@ -1245,6 +1247,8 @@ pub struct ProgramStructure {
 /// - `W0010` a `realized_by` entry naming nothing (error under `strict`);
 /// - `S0009` a goal with an empty `realized_by`;
 /// - `S0001` an intent / safety no goal of the program claims;
+/// - `E0016`, `W0015`, `S0011`–`S0013` the `product` declaration, see
+///   [`crate::product::check_product`];
 /// - `S0003`–`S0008` lifecycle checks per `@lifecycle` enum, over the
 ///   intents of every file that uses it.
 pub fn check_program_level(
@@ -1296,6 +1300,13 @@ pub fn check_program_level(
             }
             realizers.insert(name.clone(), (f.path.clone(), line));
         }
+    }
+
+    let decls: Vec<&[Spanned<Declaration>]> = files.iter().map(|f| f.own_decls()).collect();
+    let (found, product) = crate::product::check_product(&decls, true, strict);
+    summary.product = product;
+    for (i, d) in found {
+        push(&mut out, &files[i], d);
     }
 
     // Goals.

@@ -99,6 +99,7 @@ pub enum DeclKind {
     Safety,
     Theorem,
     Goal,
+    Product,
     Type,
     Enum,
     Function,
@@ -113,6 +114,7 @@ impl DeclKind {
             DeclKind::Safety => "safety",
             DeclKind::Theorem => "theorem",
             DeclKind::Goal => "goal",
+            DeclKind::Product => "product",
             DeclKind::Type => "type",
             DeclKind::Enum => "enum",
             DeclKind::Function => "function",
@@ -435,6 +437,7 @@ fn declared(d: &Declaration) -> Option<(DeclKind, &str)> {
         Declaration::Safety(x) => (DeclKind::Safety, &x.name),
         Declaration::Theorem(x) => (DeclKind::Theorem, &x.name),
         Declaration::Goal(x) => (DeclKind::Goal, &x.name),
+        Declaration::Product(x) => (DeclKind::Product, &x.name),
         Declaration::Type(x) => (DeclKind::Type, &x.name),
         Declaration::Enum(x) => (DeclKind::Enum, &x.name),
         Declaration::Function(x) => (DeclKind::Function, &x.name),
@@ -532,11 +535,12 @@ fn index(version: &Version, old: bool) -> Index<'_> {
     out
 }
 
-/// What a declaration is recognized by across versions: its name, or a
-/// goal's `@id`.
+/// What a declaration is recognized by across versions: its name, a goal's
+/// `@id`, or being the program's one `product`.
 fn identity(d: &Declaration, name: &str) -> String {
     match d {
         Declaration::Goal(g) => goal_id(g).map_or_else(|| name.to_string(), |id| format!("@{id}")),
+        Declaration::Product(_) => String::new(),
         _ => name.to_string(),
     }
 }
@@ -1511,6 +1515,14 @@ fn lines(d: &Declaration) -> Vec<String> {
             if let Some(m) = goal_mark(g) {
                 out.push(format!("{}: {}", m.kind, m.group.unwrap_or_default()));
             }
+            out
+        }
+        Declaration::Product(p) => {
+            let mut out: Vec<String> = p.summary.iter().map(|t| format!("summary: {t}")).collect();
+            out.extend(p.capabilities.iter().enumerate().map(|(i, c)| {
+                let text = c.node.description.as_deref().unwrap_or_default();
+                format!("capability {}: {} {text}", i + 1, c.node.name)
+            }));
             out
         }
         Declaration::Coverage(c) => c
