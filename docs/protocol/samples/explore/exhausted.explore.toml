@@ -1,0 +1,41 @@
+# 与 examples/explore/estop 相同，只是状态上限小到搜不完。
+# 两台设备各有一个控制台，共用一条会乱序、会重发的通道。
+
+[model]
+intent_file = "estop.intent"
+max_depth = 9
+max_states = 200
+
+[objects.console1]
+type = "Console"
+init = { target = 1, seq = 0, wantsStop = false }
+
+[objects.device1]
+type = "Device"
+init = { id = 1, stopped = false, lastSeq = 0 }
+
+[objects.console2]
+type = "Console"
+init = { target = 2, seq = 0, wantsStop = false }
+
+[objects.device2]
+type = "Device"
+init = { id = 2, stopped = false, lastSeq = 0 }
+
+[actions.PressStop]
+max = 3
+
+[actions.PressRelease]
+max = 1
+
+[channels.control]
+message = "ControlMessage"
+capacity = 3
+send = { PressStop = "m", PressRelease = "m" }
+deliver = { ApplyControl = "m" }
+route = "m.device == d.id"
+reorder = true
+duplicates = 1
+
+[properties]
+quiescent = ["StopIsNotUndone", "LastCommandWins"]

@@ -1,0 +1,69 @@
+{
+  "kind": "intent.exploration",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "76dfa26"
+  },
+  "file": "examples/explore/estop/estop.intent",
+  "config": "docs/protocol/samples/explore/exhausted.explore.toml",
+  "fingerprint": "sha256:3b1f93ed342963d4cb1bbf2d8f59c06b6f0d5ea12d5bafd4427a37894f709837",
+  "bounds": {
+    "max_depth": 9,
+    "max_states": 200
+  },
+  "verdict": "resource-exhausted",
+  "reason": null,
+  "complete": false,
+  "limits_hit": [
+    "actions.PressRelease.max",
+    "actions.PressStop.max",
+    "channels.control.capacity",
+    "channels.control.duplicates",
+    "max_states"
+  ],
+  "faults_off": [
+    "channels.control.drops",
+    "channels.control.disconnects"
+  ],
+  "without": [],
+  "not_modeled": [],
+  "properties": [
+    {
+      "rule": "StopIsNotUndone/invariant[0]",
+      "text": "((((d.id == c.target) && c.wantsStop)) ==> d.stopped)",
+      "scope": "quiescent",
+      "violated": false,
+      "checked": 12
+    },
+    {
+      "rule": "LastCommandWins/invariant[0]",
+      "text": "((d.id == c.target) ==> (d.stopped == c.wantsStop))",
+      "scope": "quiescent",
+      "violated": false,
+      "checked": 12
+    }
+  ],
+  "counterexamples": [],
+  "stats": {
+    "states": 200,
+    "transitions": 383,
+    "depth": 5,
+    "quiescent_states": 12,
+    "operations": {
+      "ApplyControl": {
+        "applied": 165,
+        "rejected": 76
+      },
+      "PressRelease": {
+        "applied": 56,
+        "rejected": 0
+      },
+      "PressStop": {
+        "applied": 134,
+        "rejected": 0
+      }
+    }
+  }
+}

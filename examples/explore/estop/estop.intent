@@ -1,0 +1,68 @@
+// ============================================================
+// 急停：操作之间的问题
+// 平台依次发出停止、解除、停止，网络可能乱序、重发。每个操作单独看都合规，
+// 迟到的解除却可能盖掉后来的停止。规则 ApplyControl/newer 用次序号挡住它。
+//
+//   intent check   estop.intent
+//   intent explore estop.intent
+//   intent explore estop.intent --without ApplyControl/newer     # 得到反例
+// ============================================================
+
+enum Command { Stop, Release }
+
+// 平台上某台设备的控制台
+type Console { target: Int  seq: Int  wantsStop: Bool }
+type Device { id: Int  stopped: Bool  lastSeq: Int }
+type ControlMessage { device: Int  command: Command  seq: Int }
+
+goal "最后一次按下的是停止，设备就停着" {
+  rationale: "迟到的解除让设备重新动起来会伤人"
+  realized_by: [PressStop, PressRelease, ApplyControl, StopIsNotUndone, LastCommandWins]
+}
+
+intent PressStop(c: Console, m: ControlMessage) {
+  modifies c.seq, c.wantsStop, m.device, m.command, m.seq
+  ensure numbered: c.seq' == c.seq + 1
+  ensure wanted:   c.wantsStop' == true
+  ensure sent:     m.device' == c.target && m.command' == Stop && m.seq' == c.seq + 1
+}
+
+intent PressRelease(c: Console, m: ControlMessage) {
+  modifies c.seq, c.wantsStop, m.device, m.command, m.seq
+  require stopped: c.wantsStop
+  ensure numbered: c.seq' == c.seq + 1
+  ensure wanted:   c.wantsStop' == false
+  ensure sent:     m.device' == c.target && m.command' == Release && m.seq' == c.seq + 1
+}
+
+intent ApplyControl(d: Device, m: ControlMessage) {
+  modifies d.stopped, d.lastSeq
+  require newer: m.seq > d.lastSeq else reject
+  ensure obeyed:     d.stopped' == (m.command == Stop)
+  ensure remembered: d.lastSeq' == m.seq
+}
+
+// 消息在路上时两边可以不一致；都送到之后：最后要的是停止，设备就必须停着
+safety StopIsNotUndone(c: Console, d: Device) {
+  invariant (d.id == c.target && c.wantsStop) ==> d.stopped
+}
+
+// 反过来也一样：最后要的是解除，设备就不该还停着
+safety LastCommandWins(c: Console, d: Device) {
+  invariant d.id == c.target ==> d.stopped == c.wantsStop
+}
+
+example PressStop "第一次按下停止" {
+  given:  { c.target: 1, c.seq: 0, c.wantsStop: false }
+  expect: { c.seq': 1, c.wantsStop': true, m.seq': 1, m.command': Stop }
+}
+
+example PressRelease "解除" {
+  given:  { c.target: 1, c.seq: 1, c.wantsStop: true }
+  expect: { c.seq': 2, c.wantsStop': false, m.seq': 2, m.command': Release }
+}
+
+example ApplyControl "收到停止" {
+  given:  { d.id: 1, d.stopped: false, d.lastSeq: 0, m.device: 1, m.command: Stop, m.seq: 1 }
+  expect: { d.stopped': true, d.lastSeq': 1 }
+}

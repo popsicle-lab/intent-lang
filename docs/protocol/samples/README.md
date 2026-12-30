@@ -31,6 +31,10 @@
 | `symbols/cross-file` | 0 | 目标与操作在不同文件：`realizers[].declared_in` 指到声明处，`Archive` 没有声明所以为空。被两个文件导入的类型只在声明它的文件里列一次 |
 | `symbols/lifecycles` | 0 | 状态机：多来源、带条件、自环、说不清来源的转移，声明的起点、推导的起点和没有依据的起点，同一个枚举在两个对象上是两台 |
 | `symbols/no-lifecycle` | 0 | 没有 `@lifecycle` 就没有状态机：`lifecycles` 为空，不猜 |
+| `explore/none-found` | 0 | 界内没有找到反例。`complete` 为 true 说明走完了这份设定允许的全部状态，仍然不等于安全：看 `faults_off`、`limits_hit` |
+| `explore/violated` | 1 | 去掉次序检查：停止、解除、停止，解除最后才到。每一步有消息、状态变化和还在路上的消息 |
+| `explore/exhausted` | 2 | 状态数到了上限，搜索没有做完：`resource-exhausted`，不是没有找到 |
+| `explore/unsupported` | 2 | 操作的结果没有写清楚，推演不了：`unsupported`，`reason` 写明缺什么 |
 
 ## 怎么读验收报告
 
@@ -45,6 +49,10 @@
 `exercised` 为 `null`、分支为 `undetermined`，或 `gap` 为 `condition-unknown`，都是“不知道”，不能当作已验证，也不能当作不可能。
 
 要统计或决定下一步做什么，用 `gap`（每条子句一个原因代码）和 `summary.gaps`（各原因的条数），不要去匹配 `reason` 的文字。
+
+## 怎么读推演结果
+
+`verdict` 四种，只有 `violated` 和 `none-found` 是搜索做完的结论。`none-found` 只对这份设定成立，展示时要连同 `bounds`、`limits_hit`、`faults_off`、`not_modeled` 一起给出；`properties[].checked` 为 0 的性质从没检查过。`fingerprint` 相同才是同一份模型。
 
 ## 怎么读规格对比
 

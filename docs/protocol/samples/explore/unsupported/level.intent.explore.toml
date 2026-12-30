@@ -1,0 +1,12 @@
+[model]
+intent_file = "level.intent"
+max_depth = 3
+
+[objects.tank]
+type = "Tank"
+init = { level = 0, open = false }
+
+[actions.Open]
+
+[properties]
+always = ["NotOverfull"]

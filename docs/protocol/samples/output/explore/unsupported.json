@@ -1,0 +1,45 @@
+{
+  "kind": "intent.exploration",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "76dfa26"
+  },
+  "file": "docs/protocol/samples/explore/unsupported/level.intent",
+  "config": "docs/protocol/samples/explore/unsupported/level.intent.explore.toml",
+  "fingerprint": "sha256:6e5af42896face13ab03361a71993bbdaa08f38a6f39c520721db6fc9b4bec6e",
+  "bounds": {
+    "max_depth": 3,
+    "max_states": 100000
+  },
+  "verdict": "unsupported",
+  "reason": "`Open` cannot be executed: its ensures do not determine `Tank.level`; list the values it may take under [domains] as \"Tank.level\"",
+  "complete": false,
+  "limits_hit": [],
+  "faults_off": [],
+  "without": [],
+  "not_modeled": [],
+  "properties": [
+    {
+      "rule": "NotOverfull/invariant[0]",
+      "text": "(t.level <= 10)",
+      "scope": "always",
+      "violated": false,
+      "checked": 1
+    }
+  ],
+  "counterexamples": [],
+  "stats": {
+    "states": 0,
+    "transitions": 0,
+    "depth": 0,
+    "quiescent_states": 1,
+    "operations": {
+      "Open": {
+        "applied": 0,
+        "rejected": 0
+      }
+    }
+  }
+}

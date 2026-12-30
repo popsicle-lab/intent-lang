@@ -25,6 +25,11 @@ instead of `passed`, and the added scenarios find defects the old ones could not
   `summary.conditions` in `intent.acceptance_report`; `conditions[]` in `intent.acceptance_manifest`.
 - `intent diff` and `intent impact` accept two directories and compare them as programs: a declaration
   counts once however many files import it, and an operation moved to another file is `moved`.
+- **`intent explore`**: runs the operations of the requirements in every order a configuration
+  (`<file>.explore.toml`) allows, over channels that reorder, repeat, lose or hold back messages, and
+  reports the shortest sequence that breaks a `safety` rule. Four verdicts, none of them "safe";
+  `--without <clause>` checks that the search would notice a missing rule. Output:
+  `intent.exploration`. Design: `docs/rfc-bounded-exploration.md`; examples: `examples/explore`.
 - Generated tests record whether a condition on the state afterwards (`x' ==> …`) held, in all three
   adapters. Such clauses used to be reported as undetermined; now they count as exercised or fail the
   strict gate as `unexercised`. Scenarios are solved for them too.

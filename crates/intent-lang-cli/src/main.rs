@@ -1,5 +1,6 @@
 mod accept;
 mod check;
+mod explore;
 mod facts;
 mod symbols;
 
@@ -105,6 +106,20 @@ enum Commands {
         /// Facts document (defaults to <domain>.facts.md next to the .intent)
         #[arg(long)]
         facts: Option<PathBuf>,
+    },
+    /// Run the operations in every order a configuration allows, over channels
+    /// that reorder, repeat or lose messages, and look for the shortest
+    /// sequence that breaks a safety rule
+    Explore {
+        file: PathBuf,
+        /// Objects, actions, channels and bounds (defaults to
+        /// <file>.explore.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Leave a clause out, by ID, to see whether the search notices
+        /// (repeatable)
+        #[arg(long, value_name = "CLAUSE")]
+        without: Vec<String>,
     },
     /// Executable acceptance pipeline (RFC: executable-acceptance)
     Accept {
@@ -315,6 +330,11 @@ fn main() {
         Commands::Impact { old, new } => cmd_impact(&old, &new, cli.format),
         Commands::Explain { file, target } => cmd_explain(&file, &target, cli.format),
         Commands::Trace { file, facts } => cmd_trace(&file, facts, cli.format),
+        Commands::Explore {
+            file,
+            config,
+            without,
+        } => explore::run(&file, config, &without, cli.format),
         Commands::Accept { command } => match command {
             AcceptCommands::Check {
                 file,
@@ -371,7 +391,7 @@ pub(crate) fn parse_or_die(path: &PathBuf) -> intent_lang_syntax::ast::Program {
     resolve_or_die(&mut Loader::new(), path).program
 }
 
-fn resolve_or_die(loader: &mut Loader, path: &std::path::Path) -> ResolvedFile {
+pub(crate) fn resolve_or_die(loader: &mut Loader, path: &std::path::Path) -> ResolvedFile {
     match resolve_file(loader, path) {
         Ok(r) => {
             if let Some(d) = r.diagnostics.iter().find(|d| d.level == DiagLevel::Error) {

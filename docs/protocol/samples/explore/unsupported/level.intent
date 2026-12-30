@@ -1,0 +1,9 @@
+type Tank { level: Int  open: Bool }
+
+// 没有说水位会变成多少
+intent Open(t: Tank) {
+  modifies t.level, t.open
+  ensure t.open'
+}
+
+safety NotOverfull(t: Tank) { invariant t.level <= 10 }

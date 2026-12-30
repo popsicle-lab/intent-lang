@@ -25,6 +25,7 @@ COMMANDS = {
     "intent.impact": ["impact", f"{F}/diff-old", f"{F}/diff-new"],
     "intent.explanation": ["explain", "examples/requirements/billing.intent", "Transfer"],
     "intent.trace_report": ["trace", "examples/plc4x/plc4x.intent"],
+    "intent.exploration": ["explore", "examples/explore/estop/estop.intent", "--without", "ApplyControl/newer"],
     "intent.error": ["testspec", f"{F}/broken.intent"],
     "intent.binding_check": ["accept", "check", ACC, "--binding", f"{F}/transfer-dead.bind.toml", "--strict"],
 }

@@ -1,0 +1,24 @@
+[model]
+intent_file = "orders.intent"
+max_depth = 8
+
+[objects.order]
+type = "Order"
+init = { stage = "Placed" }
+
+[objects.shipment]
+type = "Shipment"
+init = { parcels = 0 }
+
+[actions.Pay]
+[actions.Cancel]
+
+[channels.warehouse]
+message = "ShipRequest"
+capacity = 2
+send = { Pay = "r" }
+deliver = { Ship = "r" }
+duplicates = 1
+
+[properties]
+always = ["CancelledStaysHome"]
