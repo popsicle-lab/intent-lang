@@ -83,6 +83,8 @@ intent check --include-asis examples/basics/transfer.intent
 | 想了解什么 | 命令 | 观察重点 |
 | --- | --- | --- |
 | 计费规则漏了哪些情况？ | `intent coverage examples/requirements/billing.intent` | 已声明维度的组合，例如冻结账户和零金额。 |
+| 迟到的“解除”会盖掉后来的“停止”吗？ | `intent explore examples/explore/estop/estop.intent --without ApplyControl/newer` | 去掉“拒绝旧请求”的规则后的两个反例。`StopIsNotUndone` 那个有 6 步，最后一步送到的是“解除”。[更多说明](explore/README.md) |
+| 带条件的规则真的测到了吗？ | `intent accept run examples/acceptance/retention/retention.intent` | 报告里每条规则的 `exercised`。需要 Python 和 `pytest`。[更多说明](acceptance/README.md#带条件的规则) |
 | 已解决的工单能重新打开吗？ | `intent symbols examples/requirements/ticket.intent` | 输出的 `lifecycles` 里，`CustomerRejectResolved` 让工单从 `Resolved` 回到 `InProgress`。 |
 | 已确认的事实都写进模型了吗？ | `intent trace examples/dogfood/intent-lang.intent` | 检查 intent-lang 自身模型中已确认的事实是否都能对应到需求子句。 |
 | CI 能一起检查多个文件吗？ | `intent --format json check --strict examples/acceptance` | `intent.check_report` 同时包含文件结果和程序级检查。 |

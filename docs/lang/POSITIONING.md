@@ -54,6 +54,8 @@ API 契约可以从 intent 派生（由 popsicle Skill 完成），但 intent �
 ### ❌ 不是建模语言 / 程序设计语言（不替代 TLA+ / Alloy 设计算法）
 TLA+ / Alloy 用于**设计并验证算法/协议的正确性**。
 intent-lang 不关心算法层面的死锁、活锁、分布式状态机。
+`intent explore` 会让已有的操作在乱序、重发的消息下运行，但它问的仍是“业务规则还成立吗”，
+并且只在一份给定的设定和范围内回答：它找反例，不证明协议正确。
 如果你的需求是"设计一个 Paxos 变种"，请用 TLA+；intent-lang 的层次更高，描述的是"我们对一致性的业务承诺"。
 
 ### ❌ 不是 AI 优先语言
@@ -86,7 +88,7 @@ intent-lang 在体系中扮演 **"可信锚点"** 的角色：上游对接需求
 
 ---
 
-## 三大核心能力
+## 核心能力
 
 ### 1. 一致性验证（Consistency）—— 当前已有
 > 多份意图之间不能存在逻辑矛盾。
@@ -96,20 +98,25 @@ intent-lang 在体系中扮演 **"可信锚点"** 的角色：上游对接需求
 - intent B 在某条路径下导致 `account.balance == -10`
 - → Z3 找到反例，验证失败
 
-### 2. 完备性检测（Completeness）—— 规划中
+### 2. 完备性检测（Completeness）—— 当前已有
 > 业务声称要覆盖的场景维度，是否都有对应的 intent。
 
-例：业务说要支持 `[CNY, USD, EUR] × [转入, 转出, 退款] × [普通账户, 冻结账户]`，工具自动检测哪些组合**没有任何 invariant 覆盖**。
+例：业务说要支持 `[CNY, USD, EUR] × [转入, 转出, 退款] × [普通账户, 冻结账户]`，`intent coverage` 列出哪些组合**没有任何子句提到**。
 
 注意：完备性永远不可能 100%，工具的目标是给"已知未覆盖清单"。
 
-### 3. 影响分析（Impact Analysis）—— 规划中
+### 3. 影响分析（Impact Analysis）—— 当前已有
 > 一次 intent 修改的影响范围。
 
-例：放宽 `balance >= 0` 为 `balance >= -overdraft_limit`，工具自动列出：
-- 受影响的下游 intent
-- 受影响的测试规格
-- 已标注追溯链的代码位置
+例：放宽 `balance >= 0` 为 `balance >= -overdraft_limit`，`intent diff` 判断每个操作
+是放宽还是收紧并给出例子，`intent impact` 列出受影响的目标、关系人和覆盖场景。
+追到代码位置由下游负责。
+
+### 验收（Acceptance）—— 当前已有
+> 实现有没有遵守这些规则。
+
+`intent accept` 把子句机械翻译成测试并执行，`intent replay` 把推演的反例放到实现上走一遍。
+这是用测试检查，不是证明：结论是“在这些场景里成立”。
 
 ---
 
@@ -145,14 +152,17 @@ intent-lang 在体系中扮演 **"可信锚点"** 的角色：上游对接需求
 | 写 intent | 人 + LLM（在 popsicle Skill 引导下） |
 | 验证 intent 一致性 | intent-lang（Z3） |
 | 验证 intent 完备性 | intent-lang（工具） |
-| 把 intent 翻译成测试规格 | popsicle Skill（intent-to-testspec） |
-| 把测试规格翻译成红测试代码 | popsicle Skill（testspec-to-redtest） |
+| 把 intent 翻译成测试规格 | intent-lang（`intent testspec`） |
+| 生成并执行验收测试、按子句出报告 | intent-lang（`intent accept`）；绑定由人 + LLM 起草 |
+| 操作次序的推演与回放 | intent-lang（`intent explore`、`intent replay`） |
+| 安排执行、保存证据、门禁策略 | popsicle |
+| 产品地图、状态图等界面 | popsicle（读 `intent symbols`） |
 | 让红测试变绿（写实现） | popsicle Skill + LLM（red-to-green） |
 | 突变测试验证测试有效性 | popsicle Skill（mutation-verifier） |
 | 维护 intent ↔ 代码追溯链 | popsicle Skill（intent-trace-annotator） |
 | 决策档案 / 活文档 | popsicle Skill |
 
-**intent-lang 只做最核心的事：把意图变成可验证的逻辑断言，验证它们之间不矛盾。** 其他事不做。
+**intent-lang 只做最核心的事：把意图变成可验证的逻辑断言，验证它们之间不矛盾，并据此判断实现。** 流程、证据和界面都不做。
 
 ---
 

@@ -1,150 +1,76 @@
-# intent-lang 使用指南
+# 命令速查
 
-## 完整用例演示
+[首页](../README_zh.md) · [示例](README_zh.md) · [语言规范](../docs/lang/SPEC.md) · [输出格式](../docs/protocol/artifacts.md)
 
-### 用例 1：编写意图 → 自动验证
+命令都在仓库根目录执行。每个命令都可以加 `--format json` 得到结构稳定的输出（`symbols` 只有 JSON）。
 
-用户编写 `transfer.intent` 文件（见 `examples/basics/transfer.intent`），然后运行：
+## 写需求
 
-```bash
-$ intent check examples/basics/transfer.intent
+| 命令 | 做什么 |
+|---|---|
+| `intent check <文件或目录>` | 解析、类型检查，用 Z3 逐个操作证明规则。给目录时把其中的文件当作一个程序，跨文件核对目标与生命周期。`--strict` 把可疑之处也算作错误 |
+| `intent coverage <文件>` | 列出 `coverage` 声明的维度里没人提到的组合 |
+| `intent explain <文件> <名字>` | 把一个操作、规则或目标展开成文字 |
+| `intent trace <文件>` | 核对 facts.md 里已确认的事实有没有写进模型 |
+| `intent symbols <文件或目录>` | 导出产品、能力、目标、操作、规则、状态机和它们在源码里的位置，给别的工具用 |
 
-  Checking transfer.intent...
-
-  ✅ type Account                          — well-formed
-  ✅ intent TransferSafe                   — verified
-  ✅ theorem TransferPreservesTotal        — proved
-  ❌ intent TransferBuggy                  — FAILED
-
-     Counterexample found:
-       sender.balance = 100
-       receiver.balance = 50
-       amount = 10
-
-       Expected: sender.balance' + receiver.balance' == sender.balance + receiver.balance
-       Got:      (100 - 10 - 1) + (50 + 10) = 149 ≠ 160
-
-     --> examples/basics/transfer.intent:49:3
-      |
-   49 |   ensure sender.balance' == sender.balance - amount - 1
-      |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ off-by-one error
-      |
-
-  Results: 3 passed, 1 failed
+```console
+$ intent check --include-asis examples/basics/transfer.intent
+  ✅ intent TransferSafe — verified
+  ⚠️ theorem TransferPreservesTotal — skipped (…)
+  ❌ intent TransferBuggy — FAILED
+       amount = 1, …, sender.balance = 1 → -1, …
 ```
 
-**解读**：
-- `TransferSafe` 的所有条件逻辑自洽 → ✅
-- 定理 `TransferPreservesTotal` 可由 `TransferSafe` 推导出 → ✅
-- `TransferBuggy` 多扣了 1，Z3 找到反例 → ❌
+`TransferBuggy` 多扣了 1 元，Z3 给出具体的反例。`skipped` 是工具还不能证明，不算通过。
 
----
+## 操作连起来有没有问题
 
-### 用例 2：自然语言 → 意图代码（LLM 辅助）
+| 命令 | 做什么 |
+|---|---|
+| `intent explore <文件>` | 按 `<文件>.explore.toml` 的设定，让消息乱序、重发、丢失、断线，找破坏规则的最短序列 |
+| `intent explore <文件> --without <子句>` | 去掉一条规则再找一次。仍然找不到反例，说明这份设定检验不到这条规则 |
+| `intent replay <推演结果>` | 把反例放到真实实现上逐步执行 |
 
-```bash
-$ intent generate "用户登录时，密码错误超过5次应该锁定账户"
+见 [explore/](explore/README.md)。
 
-  🤖 Generating intent from natural language...
+## 改需求
 
-  Generated:
+| 命令 | 做什么 |
+|---|---|
+| `intent diff <旧> <新>` | 两个文件或两个目录。每个操作的前提是收紧还是放宽、承诺是变多还是变少，各给一个例子 |
+| `intent impact <旧> <新>` | 受影响的目标、关系人和覆盖场景 |
 
-  ┌─────────────────────────────────────────────────┐
-  │ intent LoginWithLockout(user: User, pwOk: Bool) │
-  │ {                                               │
-  │   require !user.locked                          │
-  │                                                 │
-  │   ensure !pwOk ==>                              │
-  │     user.loginAttempts' == user.loginAttempts + 1│
-  │                                                 │
-  │   ensure pwOk ==>                               │
-  │     user.loginAttempts' == 0                    │
-  │                                                 │
-  │   ensure user.loginAttempts' >= 5 ==>           │
-  │     user.locked' == true                        │
-  │ }                                               │
-  └─────────────────────────────────────────────────┘
-
-  🔍 Auto-verifying... ✅ Verified
-
-  Save to file? [y/N] y
-  Saved to login_lockout.intent
+```console
+$ cp examples/requirements/billing.intent /tmp/v1.intent
+$ sed 's/amount > 0/amount > 10/' /tmp/v1.intent > /tmp/v2.intent
+$ intent diff /tmp/v1.intent /tmp/v2.intent
+  ✎ intent Transfer
+      precondition: tighter
+        no longer accepted, e.g. amount = 1
+      postcondition: unchanged
 ```
 
----
+`potentially_breaking` 只统计规则放松的改动。前提收紧不计入，但旧的调用方可能因此被拒绝，要单独看。
 
-### 用例 3：交互式探索
+## 验收代码
 
-```bash
-$ intent check examples/basics/auth.intent --explain
+| 命令 | 做什么 |
+|---|---|
+| `intent testspec <文件>` | 列出应该测的场景，不生成代码 |
+| `intent accept check <文件>` | 核对绑定与需求是否对得上，不执行 |
+| `intent accept gen <文件>` | 生成 `pytest`、`go test` 或 `cargo test` 测试 |
+| `intent accept run <文件>` | 生成并执行，按子句给出结论 |
 
-  ✅ intent Login — verified
+见 [acceptance/](acceptance/README.md)。
 
-     What was proven:
-     1. If user is not locked and password is correct
-        → user becomes authenticated, attempts reset to 0
-     2. If user is not locked and password is wrong
-        → attempts increment by 1
-     3. If attempts reach 5 → account locks
-     4. All branches are mutually consistent (no contradictions)
+## 退出码
 
-  ✅ intent AccessResource — verified
+| | 0 | 1 | 2 |
+|---|---|---|---|
+| `check` | 通过 | 有错误、反例或没有结论的证明 | — |
+| `explore` | 界内没有反例 | 有反例 | 搜索没有做完，或推演不了 |
+| `replay` | 规则都成立 | 实现违反了规则 | 执行不了或判断不了 |
+| `accept run` | 门禁通过 | 门禁不通过 | 环境或绑定有错 |
 
-     What was proven:
-     1. Authenticated users can access public resources
-     2. Owners can access their own private resources
-     3. Admins can access all resources
-     4. Unauthenticated users are always rejected
-
-  ✅ theorem LockedUserCannotLogin — proved
-
-     Proof sketch:
-     Login requires !user.locked (line 22)
-     Therefore: user.locked ==> Login precondition fails
-     QED
-```
-
----
-
-### 用例 4：格式化
-
-```bash
-$ intent fmt examples/basics/transfer.intent
-  Formatted 1 file
-```
-
----
-
-## 核心概念速查
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    intent-lang 核心概念                    │
-├──────────┬──────────────────────────────────────────────┤
-│ type     │ 定义数据结构                                   │
-│ enum     │ 定义枚举类型                                   │
-│ intent   │ 声明一个意图（What, not How）                   │
-│ require  │ 前置条件：调用前必须为真                         │
-│ ensure   │ 后置条件：执行后必须为真                         │
-│ invariant│ 不变量：前后都必须为真                           │
-│ x'       │ 变量 x 的"新值"（执行后的状态）                  │
-│ theorem  │ 需要被证明的更高层性质                           │
-│ forall   │ "对所有 x 都成立..."                           │
-│ exists   │ "存在某个 x 使得..."                           │
-│ ==>      │ 逻辑蕴含："如果...那么..."                      │
-│ function │ 纯辅助函数（无副作用）                           │
-└──────────┴──────────────────────────────────────────────┘
-```
-
----
-
-## 与其他工具的对比
-
-| 特性 | intent-lang | Dafny | TLA+ | Alloy |
-|------|-------------|-------|------|-------|
-| 意图声明语法 | ✅ 原生 | 部分 | ❌ | ❌ |
-| 自动 SMT 验证 | ✅ | ✅ | ❌ (模型检查) | ❌ (SAT) |
-| LLM 辅助生成 | ✅ | ❌ | ❌ | ❌ |
-| 学习曲线 | 低 | 中 | 高 | 中 |
-| Primed 变量 | ✅ | ❌ | ✅ | ❌ |
-| Web Playground | 计划中 | ✅ | ✅ | ❌ |
+全部命令的退出码见[工件协议](../docs/protocol/artifacts.md)。

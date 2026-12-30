@@ -1,5 +1,9 @@
 # intent-lang 实现计划
 
+> **历史文档。** 这是动工前的计划，保留作记录，不再更新。M1–M3 已完成；M4 改由 AI 编程助手配合
+> `.agents/skills/` 里的技能完成，没有 `intent generate`；`intent fmt`、M5 网页版没有做。
+> 现状见 [README](README_zh.md)、[命令速查](examples/USAGE.md)和 [CHANGELOG](CHANGELOG.md)。
+
 ## 项目概述
 
 **定位**：一门通用的 intent-based 逻辑表达式语言，支持形式化验证（formally provable）。

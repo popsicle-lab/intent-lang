@@ -280,7 +280,7 @@ this syntax example. A skipped theorem has not been proved (Section 6.9).
 
 An axiom expresses domain knowledge intended to be assumed without proof.
 
-> **Implementation limit:** The 0.5.0 CLI parses and type-checks `axiom`
+> **Implementation limit:** The CLI parses and type-checks `axiom`
 > declarations but does not add them to verification conditions. Do not rely
 > on an axiom to establish a result. Inspect the actual assumptions with
 > `intent check --show-smt`.
@@ -621,7 +621,7 @@ function_decl ::= "function" IDENT "(" param_list ")" "->" type_expr "{" expr "}
 The grammar distinguishes plugin imports from file imports.
 
 > **Implementation limit:** The plugin column below describes the plugin
-> design. The 0.5.0 CLI parses plugin paths but does not load plugin packages.
+> design. The CLI parses plugin paths but does not load plugin packages.
 > Use file imports to share types.
 
 ```intent

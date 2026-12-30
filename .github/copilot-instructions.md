@@ -2,69 +2,67 @@
 
 ## What This Project Is
 
-intent-lang is a **specification language**, not a programming language. Users declare `require`/`ensure`/`invariant` conditions — never implementations. Z3 SMT solver auto-verifies or produces counterexamples. The core philosophy: **if you're writing "how", you're doing it wrong**.
+intent-lang is a **requirements modeling language**, not a programming language. Users declare `require` / `ensure` / `invariant` conditions, never implementations. Z3 proves them or produces a counterexample; the same clauses generate acceptance tests. If a `.intent` file says "how", it is wrong.
 
-## Project Status
+Read `docs/lang/POSITIONING.md` before proposing a feature, and `AGENT.md` before changing code.
 
-Pre-implementation. All docs/spec/examples exist; no Rust code yet. Implementation follows PLAN.md milestones: M1 (parser) → M2 (type check + SMT) → M3 (CLI) → M4 (LLM) → M5 (WASM playground).
-
-## Planned Build Commands
-
-Once M1 begins, the project will be a Cargo workspace:
+## Build and Test
 
 ```bash
-cargo build                          # build all crates
-cargo test                           # run all tests
-cargo test -p intent-lang-syntax          # test a single crate
-cargo test -- test_parse_transfer    # run a single test
-cargo run -p intent-lang-cli -- check examples/basics/transfer.intent
+cargo build -p intent-lang-cli                                    # target/debug/intent
+cargo test --workspace                                            # everything
+cargo test -p intent-lang-core --test diff                        # one test file
+cargo run -p intent-lang-cli -- check examples/acceptance/transfer.intent
 ```
 
-Key crates: `logos` (lexer), `clap` (CLI), `ariadne` or `miette` (error reporting), `z3` with `vendored` (in-process SMT), `insta` (snapshot tests).
+The acceptance, replay and protocol tests use `python3 -m pytest` and `go`. They skip without them unless `INTENT_REQUIRE_PYTEST=1` / `INTENT_REQUIRE_GO=1` is set, as in CI.
 
 ## Architecture
 
 ```
 crates/
-├── intent-lang-syntax/    # Lexer (logos) + recursive-descent parser → AST
-├── intent-lang-core/      # Type checker, VC generator, SMT-LIB2 encoder, Z3 caller
-├── intent-lang-cli/       # clap CLI: check, parse, fmt, generate
-└── intent-llm/       # NL → intent-lang via LLM API + auto-verify retry loop
+├── intent-lang-syntax/   # lexer (logos), recursive-descent parser, AST, state machine moves
+├── intent-lang-core/     # type checker, imports and programs, VC generation, SMT encoding (Z3 in process),
+│                         # diff, conditions, lifecycles, safety hints, bounded exploration (explore/)
+├── intent-lang-accept/   # bindings, test generation and runners (pytest, go test, cargo test), reports, replay
+└── intent-lang-cli/      # the `intent` command; protocol and sample tests
 ```
 
-**Verification pipeline**: Parse → Type check → Generate verification conditions → Encode to SMT-LIB2 → in-process Z3 solves → Report result/counterexample.
+**Verification**: parse → resolve imports → type check → verification conditions → SMT-LIB2 → Z3 → result or counterexample.
 
-**VC encoding** (refutation): `(∧ require) ∧ (∧ invariant) → (∧ ensure) ∧ (∧ invariant')` — assert negation, check-sat; `unsat` = verified.
+**Encoding** (refutation): `require ∧ ensure ∧ invariant ∧ frame ⇒ invariant' ∧ safety'`; assert the negation, `unsat` means verified. `ensure` defines the state afterwards and is assumed.
 
-**Plugin system**: Domain plugins (smarthome, finance, healthcare, etc.) add types, safety rules, axioms, and functions. Safety rules from plugins auto-merge into all intent VCs in scope.
+`explore` does not use the solver: it executes clauses on concrete values, breadth first.
 
-## Language Syntax Conventions
+## Language Conventions
 
-7 core keywords: `type`, `intent`, `require`, `ensure`, `invariant`, `theorem`, `safety`. Plus `axiom`, `function`, `enum`, `import`.
+- `x'` and `after(x)` both mean the value after the operation; not allowed in `require`.
+- `forall x: T, P(x)`: a comma, not `::`. `==>` is right-associative and binds loosest.
+- `require … else reject`: refused, and nothing changes.
+- `safety` parameters bind **by name** to intents of the same file.
+- `product`, `summary`, `capability`, `given`, `expect` are contextual, not reserved.
 
-Key syntax rules:
-- **Primed variables**: `x'` and `after(x)` are equivalent — both mean "value after execution". `after()` is the LLM-friendly alias; it desugars to prime form in the AST.
-- **Quantifiers**: `forall x: T, P(x)` — comma separator, **not** `::`.
-- **Implication**: `==>` (right-associative, lowest precedence).
-- **Only in ensure/invariant**: primed variables cannot appear in `require`.
+`axiom` and `function` parse but take no part in proofs; plugin imports are not loaded.
 
-When writing or editing `.intent` files, follow the patterns in `examples/basics/` and `examples/smarthome/`.
+## Rules When Changing Things
+
+- A JSON artifact changed: update `docs/protocol/artifacts.md` (examples from `scripts/protocol-examples.py`) and rewrite the samples with `INTENT_UPDATE_SAMPLES=1 cargo test -p intent-lang-cli --test samples`. Adding a field keeps `schema_version`; removing or renaming one raises it.
+- Generated test code changed: `crates/intent-lang-accept/tests/golden/` fails and writes the new output to `target/golden/`; review it before copying.
+- A solver timeout or an unsupported form is "not known", never "passed" and never "impossible".
+- Skills in `.agents/skills/` are used in other projects: they must not refer to this repository.
+- Update `CHANGELOG.md`, and `docs/lang/SPEC.md` together with `SPEC_en.md`.
 
 ## Documentation Map
 
 | What you need | Where to look |
 |---|---|
-| Language syntax & EBNF | `docs/lang/SPEC.md` |
-| Design rationale | `docs/lang/DECISIONS.md` |
-| LLM integration design | `docs/lang/LLM.md` |
-| Plugin architecture | `docs/architecture/PLUGINS.md` |
-| Execution architecture | `docs/architecture/EXECUTION.md` |
-| Implementation roadmap | `PLAN.md` |
+| Commands | `examples/USAGE.md` |
+| Language syntax and semantics | `docs/lang/SPEC.md`, `docs/lang/SPEC_en.md` |
+| Design rationale | `docs/lang/DECISIONS.md`, `docs/rfc-*.md` |
+| JSON output | `docs/protocol/artifacts.md`, `docs/protocol/samples/` |
+| Working with LLMs | `docs/lang/LLM.md` |
+| Design only, not implemented | `docs/architecture/`, `docs/software/`, `docs/smarthome/` |
 
-## Commit Conventions
+## Conventions
 
-Format: `<category>: <imperative message>`
-
-Categories: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`, `spec` (for language spec changes).
-
-All documentation is in Chinese (zh-CN). Code comments and commit messages are in English.
+Commit subjects are short and imperative; the body says why. Documentation is in Chinese, with English versions of the README, examples and language reference. Code comments and commit messages are in English.

@@ -37,6 +37,9 @@ intent-lang 是一门内置**形式化验证**的需求建模语言。你可以�
 
 [下载命令行工具](docs/DOWNLOAD_zh.md)，选择对应的 Linux、macOS 或 Windows 版本，把 `intent` 放到 `PATH` 中。工具已内置 Z3。
 
+> 本页介绍的是主干上的功能。最新发布版是 0.5.0，还没有 `intent explore`、`intent replay`、目录之间的 `intent diff`、
+> `intent symbols` 里的状态机与产品信息，以及 `unexercised` 状态；要用这些功能，请先[从源码构建](#源码构建与贡献)。
+
 把下面的内容存为 `delivery.intent`。金额用整数表示，单位是元。券的门槛和减免金额都为 0，表示不用券。
 
 ```intent
@@ -106,17 +109,37 @@ intent check --strict delivery.intent
 
 | 评审时想知道什么 | 怎么做 |
 | --- | --- |
-| 消息迟到、乱序、重发时规则还成立吗？ | `intent explore` 把操作的各种次序走一遍，给出破坏安全规则的最短序列；`intent replay` 把它放到真实实现上执行。 |
 | 这次改动影响了什么？ | `intent diff` 比较两个文件或目录，由求解器判断每个操作的前提收紧还是放宽、承诺变多还是变少，并各给一个例子；`intent impact` 列出受影响的目标和覆盖场景。 |
 | 哪些情况需要测试？ | `intent testspec` 列出正常执行的场景，以及逐条违反前置条件的场景。 |
 | 哪些场景没考虑到？ | `intent coverage` 列出[已声明维度](examples/requirements/billing.intent)中未覆盖的组合。`intent check --strict` 能发现缺少示例、`@lifecycle` 中存在不可达状态等结构问题。 |
-| 目标、规则和状态机能交给别的工具展示吗？ | `intent symbols` 把它们导出为[带源码位置的 JSON](docs/protocol/artifacts.md)，供任何评审界面使用。本仓库不画图。 |
+| 目标、规则和状态机能交给别的工具展示吗？ | `intent symbols` 把产品、能力、目标、规则和状态机导出为[带源码位置的 JSON](docs/protocol/artifacts.md)，供任何评审界面使用。本仓库不画图。 |
 | CI 能一次检查整个目录吗？ | 在仓库根目录运行 `intent --format json check --strict examples/acceptance`，就能看到整个目录的[结构化报告](docs/protocol/artifacts.md)。 |
 
-**代码真的遵守了这些规则吗？** `verified` 只说明模型通过了验证，并不证明实现正确。
+### 每一步都对，合起来却错了
+
+有些缺陷不在任何一个操作里。平台先后发出“停止、解除、停止”，网络把“解除”拖到最后才送到，
+设备又动了起来：三个操作单独看都合规。
+
+[急停示例](examples/explore/README.md)把这件事写成需求。`intent explore` 让消息乱序、重发、丢失或断线，
+把允许的次序都走一遍，给出破坏规则的最短序列。`intent replay` 再把这条序列放到真实实现上逐步执行。
+
+```bash
+cd examples/explore/estop
+intent explore estop.intent                                # 没有找到反例
+intent explore estop.intent --without ApplyControl/newer   # 去掉“拒绝旧请求”：给出反例
+```
+
+没有找到反例，只说明在这份设定的范围内没有问题，不等于安全。报告会列出搜索碰到了哪些上限、没有考虑哪些故障。
+
+### 代码真的遵守了这些规则吗？
+
+`verified` 只说明模型通过了验证，并不证明实现正确。
 `intent accept check` 检查业务操作到代码的绑定，`intent accept gen` 只生成测试，方便审阅。
 `intent accept run` 会生成并运行测试，按子句 ID 报告结果。
 在[转账验收示例](examples/acceptance/README.md)中，一条命令就能同时验收三份实现，把“多扣 1 元”的错误定位到 `TransferSafe/debit`。
+
+“如果 A，那么 B”这样的规则，A 从没成立过就等于没测过。生成器会为 A 的每一种成立方式造一个场景；
+仍然没触发到的规则报 `unexercised`，在默认的严格门禁下不算通过。
 
 ### 和 AI 编程助手协作
 
@@ -149,4 +172,4 @@ cargo test --workspace
 欢迎[提交 Issue](https://github.com/popsicle-lab/intent-lang/issues/new)，附上一份能复现问题的最小 `.intent` 文件和你期望的结果。
 也欢迎贡献业务示例、改进文档或提交 PR。
 
-[项目定位](docs/lang/POSITIONING.md) · [语言设计](docs/lang/DECISIONS.md) · [编辑器支持](tools/grammar/README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](Cargo.toml)
+[命令速查](examples/USAGE.md) · [输出格式与样例](docs/protocol/samples/README.md) · [项目定位](docs/lang/POSITIONING.md) · [语言设计](docs/lang/DECISIONS.md) · [编辑器支持](tools/grammar/README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](Cargo.toml)
