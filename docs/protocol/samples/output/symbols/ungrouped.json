@@ -4,11 +4,12 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "dd0c891"
+    "commit": "2097db9"
   },
   "mode": "program",
   "root": "docs/protocol/samples/symbols/ungrouped",
   "product": null,
+  "lifecycles": [],
   "files": [
     {
       "file": "docs/protocol/samples/symbols/ungrouped/billing.intent",

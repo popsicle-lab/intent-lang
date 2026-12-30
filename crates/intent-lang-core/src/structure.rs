@@ -32,10 +32,10 @@ use std::collections::BTreeSet;
 
 use intent_lang_syntax::ast::{Declaration, Program, SafetyDecl, Span};
 use intent_lang_syntax::structure::{
-    analyze_state_machine, build_state_machine_for, intents_without_example, lifecycle_enums,
-    unclaimed_realizables, RealizableKind, StateMachine,
+    intents_without_example, lifecycle_enums, unclaimed_realizables, RealizableKind,
 };
 
+use crate::lifecycle::{machines_of, Basis, Machine, TransitionKind};
 use crate::{DiagLevel, Diagnostic};
 
 /// Summary of the structural checks, for `--format json` telemetry.
@@ -241,10 +241,15 @@ pub fn check_structure_with(
             declarations: program.declarations[opts.own_from.min(program.declarations.len())..]
                 .to_vec(),
         };
+        let machines = machines_of(program);
         for enum_name in lifecycle_enums(&own) {
             let span = enum_span(program, &enum_name).unwrap_or(Span::new(0, 0));
+            let over: Vec<&Machine> = machines
+                .iter()
+                .filter(|m| m.state_enum.name == enum_name)
+                .collect();
             check_lifecycle(
-                program,
+                &over,
                 &enum_name,
                 span,
                 soft,
@@ -257,9 +262,14 @@ pub fn check_structure_with(
     (diags, summary)
 }
 
-/// Lifecycle checks (S0003–S0008) for one `@lifecycle` enum of `program`.
+/// Lifecycle checks (S0003–S0008) for the machines over one `@lifecycle`
+/// enum: one per field of that type. `span` is the enum's declaration.
+///
+/// A question the clauses leave open (a target not named, a source mixed
+/// with other conditions) makes the answers that depend on it unknown, and
+/// unknown is not reported as a defect.
 pub fn check_lifecycle(
-    program: &Program,
+    machines: &[&Machine],
     enum_name: &str,
     span: Span,
     soft: DiagLevel,
@@ -267,40 +277,11 @@ pub fn check_lifecycle(
     summary: &mut LifecycleSummary,
 ) {
     summary.lifecycles.push(enum_name.to_string());
-    let sm = build_state_machine_for(program, enum_name);
-    lifecycle_diags(&sm, enum_name, span, soft, diags, summary);
-}
-
-fn lifecycle_diags(
-    sm: &StateMachine,
-    enum_name: &str,
-    span: Span,
-    soft: DiagLevel,
-    diags: &mut Vec<Diagnostic>,
-    summary: &mut LifecycleSummary,
-) {
-    // S0007: mirrors the verifier's V0020 at the structural level.
-    for c in &sm.conflicts {
-        summary
-            .intents_with_conflicting_next_states
-            .push(c.intent.clone());
-        diags.push(Diagnostic {
-            level: DiagLevel::Error,
-            code: "S0007".to_string(),
-            message: format!(
-                "intent `{}` unconditionally asserts several `{enum_name}` next-states at once: {}",
-                c.intent,
-                c.targets.join(", ")
-            ),
-            span: span.clone(),
-            notes: vec!["these ensures can never hold together. If the source \
-                 requirement really does state both, leave them and let \
-                 stakeholders decide — do not silently pick one"
-                .to_string()],
-        });
-    }
-
-    if sm.states.is_empty() {
+    let alive: Vec<&&Machine> = machines
+        .iter()
+        .filter(|m| !m.transitions.is_empty())
+        .collect();
+    if alive.is_empty() {
         diags.push(Diagnostic {
             level: soft,
             code: "S0003".to_string(),
@@ -314,26 +295,66 @@ fn lifecycle_diags(
         });
         return;
     }
+    for m in &alive {
+        // One field is the usual case; then the enum's name says it all.
+        let name = if alive.len() == 1 {
+            enum_name.to_string()
+        } else {
+            format!("{enum_name} ({})", m.id)
+        };
+        machine_diags(m, &name, &span, soft, diags, summary);
+    }
+}
 
-    let report = analyze_state_machine(sm);
-
-    if !report.has_creation {
-        summary
-            .lifecycles_without_creation
-            .push(enum_name.to_string());
+fn machine_diags(
+    m: &Machine,
+    name: &str,
+    span: &Span,
+    soft: DiagLevel,
+    diags: &mut Vec<Diagnostic>,
+    summary: &mut LifecycleSummary,
+) {
+    let mut report = |level, code: &str, message: String, note: String| {
         diags.push(Diagnostic {
-            level: soft,
-            code: "S0003".to_string(),
-            message: format!("`{enum_name}` has no creation edge"),
+            level,
+            code: code.to_string(),
+            message,
             span: span.clone(),
-            notes: vec![
-                "every intent touching this lifecycle requires a source state, so \
-                 nothing can enter it. Add a bootstrap intent that sets the initial \
-                 state without requiring one — unless creation genuinely happens \
-                 outside this file"
-                    .to_string(),
-            ],
+            notes: vec![note],
         });
+    };
+
+    // S0007: mirrors the verifier's V0020 at the structural level.
+    for (intent, targets) in m.conflicts() {
+        summary
+            .intents_with_conflicting_next_states
+            .push(intent.to_string());
+        report(
+            DiagLevel::Error,
+            "S0007",
+            format!(
+                "intent `{intent}` unconditionally asserts several `{name}` next-states at once: {}",
+                targets.join(", ")
+            ),
+            "these ensures can never hold together. If the source \
+             requirement really does state both, leave them and let \
+             stakeholders decide — do not silently pick one"
+                .to_string(),
+        );
+    }
+
+    if m.initial.basis == Basis::None {
+        summary.lifecycles_without_creation.push(name.to_string());
+        report(
+            soft,
+            "S0003",
+            format!("`{name}` has no creation edge"),
+            "every intent touching this lifecycle requires a source state, so nothing can \
+             enter it and reachability cannot be decided. Add a bootstrap intent that sets \
+             the initial state without requiring one, or, if creation happens outside these \
+             files, say where life starts with `@lifecycle(initial: State)`"
+                .to_string(),
+        );
     }
 
     // S0008: a lifecycle with several entry points. Found on real data, where
@@ -344,87 +365,80 @@ fn lifecycle_diags(
     // loses its origin and shows up as a second way to bring the entity into
     // existence — including, in the case that surfaced this, directly into the
     // terminal state.
-    if report.creation_targets.len() > 1 {
-        let entries = report.creation_targets.join(", ");
+    let entries = m.undeclared_entries();
+    let mut entered: BTreeSet<&str> = entries.iter().map(|(s, _)| *s).collect();
+    if m.initial.basis == Basis::Declared {
+        entered.extend(m.initial.states.iter().map(String::as_str));
+    }
+    if entered.len() > 1 && !entries.is_empty() {
         summary
             .lifecycles_with_multiple_entries
-            .push(enum_name.to_string());
-        diags.push(Diagnostic {
-            level: soft,
-            code: "S0008".to_string(),
-            message: format!(
-                "`{enum_name}` has {} entry points: {entries}",
-                report.creation_targets.len()
+            .push(name.to_string());
+        let states: Vec<&str> = entered.iter().copied().collect();
+        let intents: BTreeSet<&str> = entries.iter().map(|(_, i)| *i).collect();
+        report(
+            soft,
+            "S0008",
+            format!(
+                "`{name}` has {} entry points: {}",
+                states.len(),
+                states.join(", ")
             ),
-            span: span.clone(),
-            notes: vec![format!(
-                "these intents set `{enum_name}` without requiring a source state: \
-                     {}. Usually one of them means \"continue from the previous phase\" \
-                     but tests a boolean flag instead of the phase itself, which cuts \
-                     the chain and makes the unreachable-state check vacuous. If the \
-                     lifecycle genuinely has several entry points — an entity created \
-                     either by signup or by import — this finding is noise",
-                sm.creation
-                    .iter()
-                    .map(|c| c.label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )],
-        });
+            format!(
+                "these intents set `{name}` without requiring a source state: \
+                 {}. Usually one of them means \"continue from the previous phase\" \
+                 but tests a boolean flag instead of the phase itself, which cuts \
+                 the chain and makes the unreachable-state check vacuous. If the \
+                 lifecycle genuinely has several entry points — an entity created \
+                 either by signup or by import — name them all with \
+                 `@lifecycle(initial: A, initial: B)`",
+                intents.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        );
     }
 
-    for state in &report.unreachable_from_initial {
-        summary
-            .states_unreachable
-            .push(format!("{enum_name}::{state}"));
-        diags.push(Diagnostic {
-            level: DiagLevel::Error,
-            code: "S0004".to_string(),
-            message: format!("`{enum_name}::{state}` is unreachable from creation"),
-            span: span.clone(),
-            notes: vec![
-                "the lifecycle has creation edges but no path reaches this state — \
-                 either an operation is missing, or the variant is dead"
-                    .to_string(),
-            ],
-        });
+    for state in m.unreachable() {
+        summary.states_unreachable.push(format!("{name}::{state}"));
+        report(
+            DiagLevel::Error,
+            "S0004",
+            format!("`{name}::{state}` is unreachable from creation"),
+            "the lifecycle has creation edges but no path reaches this state — \
+             either an operation is missing, or the variant is dead"
+                .to_string(),
+        );
     }
 
-    if !report.has_terminal {
-        summary
-            .lifecycles_without_terminal
-            .push(enum_name.to_string());
-        diags.push(Diagnostic {
-            level: soft,
-            code: "S0005".to_string(),
-            message: format!("`{enum_name}` has no terminal state"),
-            span: span.clone(),
-            notes: vec![
-                "every state has an outgoing transition, so the lifecycle never \
-                 ends. Legitimate for long-lived entities (e.g. Active ↔ Frozen)"
-                    .to_string(),
-            ],
-        });
+    let undecided = m
+        .transitions
+        .iter()
+        .any(|t| t.kind == TransitionKind::Undetermined);
+    if m.terminal.basis == Basis::None && !undecided {
+        summary.lifecycles_without_terminal.push(name.to_string());
+        report(
+            soft,
+            "S0005",
+            format!("`{name}` has no terminal state"),
+            "every state has an outgoing transition, so the lifecycle never \
+             ends. Legitimate for long-lived entities (e.g. Active ↔ Frozen)"
+                .to_string(),
+        );
     }
 
-    if !report.cannot_reach_terminal.is_empty() {
-        for state in &report.cannot_reach_terminal {
-            summary.states_trapped.push(format!("{enum_name}::{state}"));
+    let trapped = m.trapped();
+    if !trapped.is_empty() {
+        for state in &trapped {
+            summary.states_trapped.push(format!("{name}::{state}"));
         }
-        diags.push(Diagnostic {
-            level: soft,
-            code: "S0006".to_string(),
-            message: format!(
-                "`{enum_name}` states cannot reach any terminal state: {}",
-                report.cannot_reach_terminal.join(", ")
+        report(
+            soft,
+            "S0006",
+            format!(
+                "`{name}` states cannot reach any terminal state: {}",
+                trapped.join(", ")
             ),
-            span,
-            notes: vec![
-                "the entity can get trapped in a cycle and never complete its \
-                 lifecycle"
-                    .to_string(),
-            ],
-        });
+            "the entity can get trapped in a cycle and never complete its lifecycle".to_string(),
+        );
     }
 }
 

@@ -929,6 +929,15 @@ impl Rewriter<'_> {
         intent_params: &HashMap<String, Vec<Param>>,
     ) {
         match &mut d.node {
+            // The clauses use the canonical names, so the declaration must
+            // introduce them.
+            Declaration::Enum(e) => {
+                for v in &mut e.variants {
+                    if let Some(c) = self.canonical_variant(&e.name, v) {
+                        *v = c;
+                    }
+                }
+            }
             Declaration::Function(f) => {
                 let locals = params_locals(&f.params);
                 self.rewrite_expr(&mut f.body, &locals, None);
@@ -1171,6 +1180,15 @@ impl Rewriter<'_> {
     }
 }
 
+/// The name `variant` of enum `enum_name` was declared under, undoing the
+/// `<Enum>__` prefix a shared name gets in a flattened program.
+pub fn declared_variant<'v>(enum_name: &str, variant: &'v str) -> &'v str {
+    variant
+        .strip_prefix(enum_name)
+        .and_then(|v| v.strip_prefix("__"))
+        .unwrap_or(variant)
+}
+
 fn params_locals(params: &[Param]) -> Locals {
     params
         .iter()
@@ -1393,50 +1411,19 @@ pub fn check_program_level(
     }
 
     // Lifecycles, merged over every file that sees the enum.
-    let mut identities: BTreeMap<(PathBuf, String), Vec<(usize, &EnumOrigin)>> = BTreeMap::new();
-    for (fi, f) in files.iter().enumerate() {
-        for e in &f.enums {
-            if e.lifecycle {
-                identities
-                    .entry((e.module.clone(), e.name.clone()))
-                    .or_default()
-                    .push((fi, e));
-            }
-        }
-    }
-    for ((module, name), users) in &identities {
-        let (_, first) = users[0];
-        let declared: Vec<String> = first.variants.iter().map(|(v, _)| v.clone()).collect();
-        let mut decls = vec![Spanned::new(
-            Declaration::Enum(EnumDecl {
-                name: name.clone(),
-                annotations: vec![Annotation {
-                    name: "lifecycle".into(),
-                    args: vec![],
-                }],
-                variants: declared,
-            }),
-            Span::new(0, 0),
-        )];
-        for (fi, origin) in users {
-            let back: HashMap<&str, &str> = origin
-                .variants
-                .iter()
-                .map(|(v, c)| (c.as_str(), v.as_str()))
-                .collect();
-            for d in files[*fi].own_decls() {
-                if let Declaration::Intent(i) = &d.node {
-                    let mut i = i.clone();
-                    for c in &mut i.clauses {
-                        rename_idents(&mut c.node.expr, &back);
-                    }
-                    decls.push(Spanned::new(Declaration::Intent(i), d.span.clone()));
-                }
-            }
-        }
-        let merged = Program {
-            declarations: decls,
-        };
+    let machines = crate::lifecycle::machines(files);
+    let enums: BTreeSet<(PathBuf, String)> = files
+        .iter()
+        .flat_map(|f| &f.enums)
+        .filter(|e| e.lifecycle)
+        .map(|e| (e.module.clone(), e.name.clone()))
+        .collect();
+    for (module, name) in &enums {
+        let shown = module.to_string_lossy().replace('\\', "/");
+        let over: Vec<&crate::lifecycle::Machine> = machines
+            .iter()
+            .filter(|m| m.state_enum.name == *name && m.state_enum.file == shown)
+            .collect();
         // Report at the enum's declaration when it is part of the program.
         let (file, span) = files
             .iter()
@@ -1451,7 +1438,7 @@ pub fn check_program_level(
             .unwrap_or_else(|| (module.clone(), Span::new(0, 0)));
         let mut diags = Vec::new();
         crate::structure::check_lifecycle(
-            &merged,
+            &over,
             name,
             span,
             soft,
@@ -1467,7 +1454,7 @@ pub fn check_program_level(
     (out, summary)
 }
 
-fn rename_idents(e: &mut Spanned<Expr>, map: &HashMap<&str, &str>) {
+pub(crate) fn rename_idents(e: &mut Spanned<Expr>, map: &HashMap<&str, &str>) {
     match &mut e.node {
         Expr::Ident(n) => {
             if let Some(v) = map.get(n.as_str()) {
@@ -1625,6 +1612,35 @@ mod tests {
                 "(d.s' == Closed)"
             ]
         );
+    }
+
+    /// Two enums of one file with a value of the same name.
+    #[test]
+    fn a_shared_variant_resolves_by_type_or_qualified_and_is_declared() {
+        let src = |clause: &str| {
+            format!(
+                "enum Phase {{ Unspecified, Running }}\nenum Layout {{ Unspecified, Flat }}\n\
+                 type Job {{ phase: Phase  layout: Layout }}\n\
+                 intent I(j: Job, p: Phase) {{ require {clause} }}"
+            )
+        };
+        let cases = [
+            ("j.phase == Unspecified && j.layout == Unspecified", vec![]),
+            ("j.layout != Layout.Unspecified", vec![]),
+            (
+                "j.phase == (if p == Running then Unspecified else p)",
+                vec![],
+            ),
+            ("Unspecified == Unspecified", vec!["E0013", "E0013"]),
+        ];
+        for (clause, expected) in cases {
+            let r = resolve_mem(&[("p/a.intent", &src(clause))], "p/a.intent");
+            assert_eq!(codes(&r), expected, "{clause}");
+            if expected.is_empty() {
+                let undefined = crate::typeck::check_program(&r.program);
+                assert!(undefined.is_empty(), "{clause}: {undefined:?}");
+            }
+        }
     }
 
     #[test]

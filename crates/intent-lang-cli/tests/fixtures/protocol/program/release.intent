@@ -18,3 +18,8 @@ example RetireProduct "退役一个在售产品" {
 theorem IdsAreOrdered {
   forall a: Int, a + 1 > a
 }
+
+intent RelabelProduct(p: catalog.Product, urgent: Bool) {
+  require listed: p.status == Active
+  ensure relabelled: urgent ==> p.status' == Draft
+}

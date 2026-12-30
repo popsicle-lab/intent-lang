@@ -28,6 +28,8 @@
 | `symbols/grouped` | 0 | 有 `product` 声明，能力按声明顺序；目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `""` |
 | `symbols/ungrouped` | 0 | 没有任何注解也合法：`kind`、`group`、`id` 都是 `null` |
 | `symbols/cross-file` | 0 | 目标与操作在不同文件：`realizers[].declared_in` 指到声明处，`Archive` 没有声明所以为空。被两个文件导入的类型只在声明它的文件里列一次 |
+| `symbols/lifecycles` | 0 | 状态机：多来源、带条件、自环、说不清来源的转移，声明的起点、推导的起点和没有依据的起点，同一个枚举在两个对象上是两台 |
+| `symbols/no-lifecycle` | 0 | 没有 `@lifecycle` 就没有状态机：`lifecycles` 为空，不猜 |
 
 ## 怎么读验收报告
 

@@ -1,0 +1,31 @@
+// 同一个枚举用在两个对象上，是两台状态机。包裹在别处创建，起点由注解声明；
+// 退件没有说明起点。
+@lifecycle(initial: Packed)
+enum ParcelState { Packed, Moving, Delivered }
+type Parcel { state: ParcelState }
+type Mirror { state: ParcelState }
+
+intent Depart(p: Parcel) {
+  require p.state == Packed
+  ensure p.state' == Moving
+}
+
+intent Deliver(p: Parcel) {
+  require p.state == Moving
+  ensure p.state' == Delivered
+}
+
+intent Sync(m: Mirror, p: Parcel) {
+  modifies m.state
+  require m.state != Delivered
+  ensure m.state' == p.state
+}
+
+@lifecycle
+enum ReturnState { Requested, Received }
+type Return { state: ReturnState }
+
+intent Receive(r: Return) {
+  require r.state == Requested
+  ensure r.state' == Received
+}

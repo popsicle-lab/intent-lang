@@ -304,7 +304,7 @@ fn main() {
                 artifact(
                     "intent.symbols",
                     serde_json::json!({ "mode": if s.program { "program" } else { "file" }, "root": display(&path) }),
-                    &serde_json::json!({ "product": s.product, "files": s.files }),
+                    &serde_json::json!({ "product": s.product, "lifecycles": s.lifecycles, "files": s.files }),
                 )
             ),
             Err(e) => fail(&path, "E0010", e, 1, 1),

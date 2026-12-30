@@ -211,6 +211,28 @@ pub fn check_annotations(decls: &[Spanned<Declaration>], extra: &[String]) -> Ve
                 ));
             }
         }
+        if let Declaration::Enum(e) = &d.node {
+            let args = anns
+                .iter()
+                .filter(|a| a.name == "lifecycle")
+                .flat_map(|a| &a.args);
+            for arg in args {
+                let known = match arg {
+                    AnnotationArg::Named(k, v) if k == "initial" || k == "terminal" => {
+                        matches!(&v.node, Expr::Ident(s) if e.variants.contains(s))
+                    }
+                    _ => false,
+                };
+                if !known {
+                    out.push(warn(
+                        "W0014",
+                        format!("`@lifecycle` on enum `{name}` takes only `initial: State` and `terminal: State`, naming its own variants"),
+                        &d.span,
+                        vec!["repeat an argument to name several: `@lifecycle(initial: Draft, terminal: Done, terminal: Cancelled)`".into()],
+                    ));
+                }
+            }
+        }
         let has = |n: &str| anns.iter().any(|a| a.name == n);
         if site == Site::Intent && has("asis") && has("tobe") {
             out.push(Diagnostic {
@@ -292,6 +314,15 @@ mod tests {
             vec!["E0014"]
         );
         assert_eq!(codes(&goal("1", "g"), &[]), vec!["W0014"]);
+    }
+
+    #[test]
+    fn lifecycle_arguments_name_variants() {
+        let e = |args: &str| format!("@lifecycle{args} enum S {{ A, B }}");
+        assert!(codes(&e("(initial: A, terminal: B, terminal: A)"), &[]).is_empty());
+        for wrong in ["(initial: C)", "(A)", "(start: A)"] {
+            assert_eq!(codes(&e(wrong), &[]), vec!["W0014"], "{wrong}");
+        }
     }
 
     #[test]
