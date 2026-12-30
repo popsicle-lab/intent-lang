@@ -528,8 +528,9 @@ struct ConditionQuery<'a> {
     satisfied: &'a [Spanned<Expr>],
 }
 
-/// Solve every branch whose truth the initial state decides, filling in
-/// `apart_from` and `reach`. Returns a model per reachable branch.
+/// Solve every branch, filling in `apart_from` and `reach`. For a condition
+/// on the state afterwards the model is a start from which the requirements
+/// allow it to hold; whether it did only the run shows. Returns a model per reachable branch.
 fn solve_conditions(q: &ConditionQuery, conditions: &mut [ClauseCondition]) -> Vec<BranchModel> {
     let snapshot: Vec<Vec<Spanned<Expr>>> = conditions
         .iter()
@@ -538,13 +539,6 @@ fn solve_conditions(q: &ConditionQuery, conditions: &mut [ClauseCondition]) -> V
     let mut models = Vec::new();
     for (c, condition) in conditions.iter_mut().enumerate() {
         for (b, branch) in condition.branches.iter_mut().enumerate() {
-            if mentions_post_state(&branch.expr) {
-                branch.reach = Reach::Unknown(
-                    "depends on the state after the operation, which the initial state does not decide"
-                        .to_string(),
-                );
-                continue;
-            }
             // Branches to keep false: this clause's others, then every other
             // clause's.
             let own = (0..snapshot[c].len()).filter(|o| *o != b).map(|o| (c, o));

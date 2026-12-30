@@ -6,6 +6,7 @@ pub mod example;
 pub mod lifecycle;
 pub mod product;
 pub mod program;
+pub mod safety;
 pub mod smt;
 pub mod structure;
 pub mod typeck;

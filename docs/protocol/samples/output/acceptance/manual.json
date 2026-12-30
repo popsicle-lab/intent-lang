@@ -4,7 +4,7 @@
   "tool": {
     "name": "intent",
     "version": "0.5.0",
-    "commit": "2097db9"
+    "commit": "4442fa2"
   },
   "file": "docs/protocol/samples/acceptance/manual/orders.intent",
   "sources": [
@@ -22,12 +22,14 @@
     {
       "id": "Cancel/frame",
       "status": "passed",
+      "gap": null,
       "scenarios": 2,
       "exercised": 2,
       "sources": [
         {
           "source": "python",
           "status": "passed",
+          "gap": null,
           "scenarios": 2,
           "exercised": 2
         }
@@ -37,12 +39,14 @@
       "id": "Cancel/unshipped",
       "status": "manual-pending",
       "reason": "state `o.cancelled` not observable in binding",
+      "gap": "not-observable",
       "scenarios": 0,
       "exercised": 0,
       "sources": [
         {
           "source": "python",
           "status": "manual-pending",
+          "gap": "not-observable",
           "scenarios": 0,
           "exercised": 0,
           "reason": "state `o.cancelled` not observable in binding"
@@ -70,7 +74,13 @@
       "branches_contradictory": 0,
       "branches_undetermined": 0,
       "tests_added": 0
-    }
+    },
+    "gaps": {
+      "not-observable": 1
+    },
+    "intents_without_example": [
+      "Cancel"
+    ]
   },
   "gate": {
     "mode": "strict",

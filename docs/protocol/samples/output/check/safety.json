@@ -1,0 +1,250 @@
+{
+  "kind": "intent.check_report",
+  "schema_version": 1,
+  "tool": {
+    "name": "intent",
+    "version": "0.5.0",
+    "commit": "4442fa2"
+  },
+  "mode": "program",
+  "root": "docs/protocol/samples/check/safety",
+  "strict": false,
+  "include_asis": false,
+  "files": [
+    {
+      "file": "docs/protocol/samples/check/safety/device.intent",
+      "imports": [],
+      "diagnostics": [],
+      "results": [],
+      "structure": {
+        "unclaimed_intents": [],
+        "unclaimed_safeties": [],
+        "intents_without_example": [],
+        "safety_concerns": [],
+        "lifecycles": [],
+        "states_unreachable": [],
+        "lifecycles_without_creation": [],
+        "lifecycles_with_multiple_entries": [],
+        "lifecycles_without_terminal": [],
+        "states_trapped": [],
+        "intents_with_conflicting_next_states": []
+      },
+      "ok": true
+    },
+    {
+      "file": "docs/protocol/samples/check/safety/ops.intent",
+      "imports": [
+        {
+          "path": "./device.intent",
+          "alias": "device",
+          "resolved": "docs/protocol/samples/check/safety/device.intent"
+        }
+      ],
+      "diagnostics": [
+        {
+          "level": "warning",
+          "code": "S0002",
+          "message": "intent `ClearShadow` has no `example` block",
+          "file": "docs/protocol/samples/check/safety/ops.intent",
+          "line": 6,
+          "col": 1,
+          "notes": [
+            "an example with real business values guards against formalization drift (Z3 substitutes it into every clause) and seeds acceptance data"
+          ]
+        },
+        {
+          "level": "warning",
+          "code": "S0002",
+          "message": "intent `StartAction` has no `example` block",
+          "file": "docs/protocol/samples/check/safety/ops.intent",
+          "line": 13,
+          "col": 1,
+          "notes": [
+            "an example with real business values guards against formalization drift (Z3 substitutes it into every clause) and seeds acceptance data"
+          ]
+        },
+        {
+          "level": "warning",
+          "code": "S0002",
+          "message": "intent `StartSafely` has no `example` block",
+          "file": "docs/protocol/samples/check/safety/ops.intent",
+          "line": 18,
+          "col": 1,
+          "notes": [
+            "an example with real business values guards against formalization drift (Z3 substitutes it into every clause) and seeds acceptance data"
+          ]
+        },
+        {
+          "level": "warning",
+          "code": "S0002",
+          "message": "intent `ReadShadow` has no `example` block",
+          "file": "docs/protocol/samples/check/safety/ops.intent",
+          "line": 24,
+          "col": 1,
+          "notes": [
+            "an example with real business values guards against formalization drift (Z3 substitutes it into every clause) and seeds acceptance data"
+          ]
+        }
+      ],
+      "results": [
+        {
+          "name": "ClearShadow",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "counterexample": null,
+          "lifecycle": "current"
+        },
+        {
+          "name": "StartAction",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "counterexample": null,
+          "lifecycle": "current"
+        },
+        {
+          "name": "StartSafely",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "counterexample": null,
+          "lifecycle": "current"
+        },
+        {
+          "name": "StartSafely/released (reject branch)",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "counterexample": null,
+          "lifecycle": "current"
+        },
+        {
+          "name": "ReadShadow",
+          "kind": "intent",
+          "status": "verified",
+          "detail": null,
+          "counterexample": null,
+          "lifecycle": "current"
+        }
+      ],
+      "structure": {
+        "unclaimed_intents": [],
+        "unclaimed_safeties": [],
+        "intents_without_example": [
+          "ClearShadow",
+          "StartAction",
+          "StartSafely",
+          "ReadShadow"
+        ],
+        "safety_concerns": [],
+        "lifecycles": [],
+        "states_unreachable": [],
+        "lifecycles_without_creation": [],
+        "lifecycles_with_multiple_entries": [],
+        "lifecycles_without_terminal": [],
+        "states_trapped": [],
+        "intents_with_conflicting_next_states": []
+      },
+      "ok": true
+    }
+  ],
+  "program": {
+    "diagnostics": [
+      {
+        "level": "warning",
+        "code": "S0014",
+        "message": "intent `ClearShadow` may change `dev.estop`, which `StoppedStaysStill/invariant[0]` depends on, without saying to what",
+        "file": "docs/protocol/samples/check/safety/ops.intent",
+        "line": 6,
+        "col": 1,
+        "notes": [
+          "add an `ensure` for it (for example that it stays the same), or take it out of `modifies`"
+        ]
+      },
+      {
+        "level": "warning",
+        "code": "S0015",
+        "message": "intent `StartAction` breaks `StoppedStaysStill/invariant[0]`",
+        "file": "docs/protocol/samples/check/safety/ops.intent",
+        "line": 13,
+        "col": 1,
+        "notes": [
+          "e.g. dev.estop = true, dev.motion = Still → Moving",
+          "`intent check` proves a safety rule only for operations of the same file that declare its parameters under the same names; this one is not among them"
+        ]
+      }
+    ],
+    "structure": {
+      "files": 2,
+      "goals": 1,
+      "unclaimed_intents": [],
+      "unclaimed_safeties": [],
+      "goals_without_realizer": [],
+      "unknown_realizers": [],
+      "duplicate_names": [],
+      "product": null,
+      "unknown_capabilities": [],
+      "capabilities_without_goal": [],
+      "capabilities_with_guardrails_only": [],
+      "goals_without_capability": [],
+      "safety_concerns": [
+        {
+          "intent": "ClearShadow",
+          "rule": "StoppedStaysStill/invariant[0]",
+          "outcome": "undescribed",
+          "fields": [
+            "dev.estop",
+            "dev.motion"
+          ],
+          "undescribed": [
+            "dev.estop"
+          ],
+          "unmatched": []
+        },
+        {
+          "intent": "StartAction",
+          "rule": "StoppedStaysStill/invariant[0]",
+          "outcome": "violates",
+          "fields": [
+            "dev.motion"
+          ],
+          "undescribed": [],
+          "unmatched": [],
+          "example": [
+            {
+              "path": "dev.estop",
+              "pre": "true",
+              "post": "true"
+            },
+            {
+              "path": "dev.motion",
+              "pre": "Still",
+              "post": "Moving"
+            }
+          ]
+        }
+      ],
+      "lifecycles": [],
+      "states_unreachable": [],
+      "lifecycles_without_creation": [],
+      "lifecycles_with_multiple_entries": [],
+      "lifecycles_without_terminal": [],
+      "states_trapped": [],
+      "intents_with_conflicting_next_states": []
+    }
+  },
+  "summary": {
+    "files": 2,
+    "verified": 5,
+    "failed": 0,
+    "unknown": 0,
+    "error": 0,
+    "self_contradictory": 0,
+    "skipped": 0,
+    "asis_skipped": 0,
+    "errors": 0,
+    "warnings": 6
+  },
+  "ok": true
+}

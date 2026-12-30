@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::binding::Adapter;
-use crate::codegen::{BranchReach, ConditionEntry, Manifest};
+use crate::codegen::{BranchReach, ConditionEntry, Gap, Manifest};
 use crate::coverage::{CoverageFormat, ExternalCoverage};
 
 // ── JUnit parsing (minimal) ───────────────────────────────────
@@ -22,6 +22,16 @@ use crate::coverage::{CoverageFormat, ExternalCoverage};
 pub struct TestResult {
     pub name: String,
     pub failure: Option<String>,
+    /// Condition branches the test recorded.
+    pub observed: Vec<Observed>,
+}
+
+/// Whether branch `branch` of clause `clause_id`'s condition held in a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    pub clause_id: String,
+    pub branch: usize,
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +177,8 @@ pub struct ClauseResult {
     pub scenario: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Why the clause is not known to hold; `None` when it is.
+    pub gap: Option<Gap>,
     /// Number of scenarios or external tests that evaluated this clause.
     pub scenarios: usize,
     /// How many of `scenarios` had the clause's condition hold; all of them
@@ -215,6 +227,7 @@ pub enum BranchStatus {
 pub struct ClauseSource {
     pub source: String,
     pub status: ClauseStatus,
+    pub gap: Option<Gap>,
     pub scenarios: usize,
     pub exercised: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +269,11 @@ pub struct Summary {
     /// Generated tests run, over all bindings.
     pub tests_run: usize,
     pub conditions: ConditionSummary,
+    /// How many clauses each gap leaves open.
+    pub gaps: BTreeMap<Gap, usize>,
+    /// Intents the requirements give no `example` for. Their clauses can
+    /// still be checked with solved scenarios.
+    pub intents_without_example: Vec<String>,
 }
 
 /// How well the generated tests exercise the conditional clauses. External
@@ -364,6 +382,8 @@ struct Evaluated<'a> {
     failures: Vec<(&'a str, String)>,
 }
 
+const NOT_RUN: &str = "test did not run";
+
 /// What one binding's tests say (D9).
 struct BindingResult {
     clauses: BTreeMap<String, ClauseSource>,
@@ -392,10 +412,11 @@ fn times_exercised(condition: Option<&ConditionEntry>, tests: &BTreeSet<&str>) -
 
 /// Status, and why, of a condition's clause whose scenarios all passed
 /// without the condition holding in any of them.
-fn unexercised(c: &ConditionEntry) -> (ClauseStatus, String) {
+fn unexercised(c: &ConditionEntry) -> (ClauseStatus, Gap, String) {
     if c.branches.iter().any(|b| !b.tests.is_empty()) {
         return (
             ClauseStatus::Blocked,
+            Gap::Blocked,
             "not evaluated where its condition holds — earlier assertions failed in those scenarios"
                 .to_string(),
         );
@@ -403,6 +424,7 @@ fn unexercised(c: &ConditionEntry) -> (ClauseStatus, String) {
     if let Some(b) = c.branches.iter().find(|b| b.reach == BranchReach::Unknown) {
         return (
             ClauseStatus::Unexercised,
+            Gap::ConditionUnknown,
             format!(
                 "its condition held in no scenario, and whether it can is not known: {}",
                 b.reason.as_deref().unwrap_or("not solved")
@@ -410,12 +432,50 @@ fn unexercised(c: &ConditionEntry) -> (ClauseStatus, String) {
         );
     }
     let all = |r: BranchReach| c.branches.iter().all(|b| b.reach == r);
-    let reason = if all(BranchReach::Unreachable) || all(BranchReach::Contradictory) {
-        c.branches[0].reason.clone().unwrap_or_default()
+    let own_reason = || c.branches[0].reason.clone().unwrap_or_default();
+    let (gap, reason) = if all(BranchReach::Unreachable) {
+        (Gap::ConditionUnreachable, own_reason())
+    } else if all(BranchReach::Contradictory) {
+        (Gap::ConditionContradictory, own_reason())
     } else {
-        "its condition held in no scenario — add an example in which it does".to_string()
+        (
+            Gap::ConditionUnexercised,
+            "its condition held in no scenario — add an example in which it does".to_string(),
+        )
     };
-    (ClauseStatus::Unexercised, reason)
+    (ClauseStatus::Unexercised, gap, reason)
+}
+
+/// `c` with the tests that recorded a branch moved to where they belong.
+fn with_observations(c: &ConditionEntry, results: &[TestResult]) -> ConditionEntry {
+    let observed = |test: &str, branch: usize| {
+        let r = results.iter().find(|r| r.name == test)?;
+        let mut of_branch = r.observed.iter().filter(|o| o.branch == branch);
+        of_branch
+            .find(|o| o.clause_id == c.clause_id)
+            .map(|o| o.held)
+    };
+    let holds = |test: &String, branch: usize| {
+        let b = &c.branches[branch];
+        if b.undetermined_tests.contains(test) {
+            observed(test, branch)
+        } else {
+            Some(b.tests.contains(test))
+        }
+    };
+    let mut out = c.clone();
+    for (k, b) in out.branches.iter_mut().enumerate() {
+        for t in std::mem::take(&mut b.undetermined_tests) {
+            match holds(&t, k) {
+                Some(true) => b.tests.push(t),
+                Some(false) => {}
+                None => b.undetermined_tests.push(t),
+            }
+        }
+        let apart = |t: &&String| b.apart_from.iter().all(|o| holds(t, *o) == Some(false));
+        b.tests_apart = b.tests.iter().filter(apart).cloned().collect();
+    }
+    out
 }
 
 fn branch_results(c: &ConditionEntry, tests: &BTreeSet<&str>) -> Vec<BranchResult> {
@@ -456,7 +516,7 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
         let failure = match by_name.get(t.name.as_str()) {
             // Never ran (collection error): a failure on all its clauses;
             // silent loss would fake green.
-            None => Some("test did not run".to_string()),
+            None => Some(NOT_RUN.to_string()),
             Some(r) => r.failure.clone(),
         };
         let Some(msg) = failure else {
@@ -482,34 +542,48 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
         }
     }
 
-    let condition_of: BTreeMap<&str, &ConditionEntry> = manifest
+    let entries: Vec<ConditionEntry> = manifest
         .conditions
         .iter()
-        .map(|c| (c.clause_id.as_str(), c))
+        .map(|c| with_observations(c, results))
         .collect();
+    let condition_of: BTreeMap<&str, &ConditionEntry> =
+        entries.iter().map(|c| (c.clause_id.as_str(), c)).collect();
     let mut conditions = BTreeMap::new();
     let mut out: BTreeMap<String, ClauseSource> = BTreeMap::new();
     for (id, Evaluated { tests, failures }) in runs {
         let condition = condition_of.get(id).copied();
         let exercised = times_exercised(condition, &tests);
         let (mut detail, mut scenario, mut reason) = (None, None, None);
+        let gap;
         let status = match (failures.first(), condition) {
             (Some((sc, msg)), _) => {
                 detail = Some(msg.clone());
                 scenario = Some(sc.to_string());
+                gap = Some(if failures.iter().all(|(_, m)| m == NOT_RUN) {
+                    Gap::NotRun
+                } else {
+                    Gap::Violated
+                });
                 ClauseStatus::Failed
             }
             (None, _) if tests.is_empty() => {
                 reason =
                     Some("not evaluated — earlier assertions failed in every scenario".to_string());
+                gap = Some(Gap::Blocked);
                 ClauseStatus::Blocked
             }
             (None, Some(c)) if exercised == Some(0) => {
-                let (status, why) = unexercised(c);
+                let (status, g, why) = unexercised(c);
+                gap = Some(g);
                 reason = Some(why);
                 status
             }
-            _ => ClauseStatus::Passed,
+            _ => {
+                // Passed, but nobody knows whether anything was tested.
+                gap = exercised.is_none().then_some(Gap::ConditionUnknown);
+                ClauseStatus::Passed
+            }
         };
         if let Some(c) = condition {
             conditions.insert(id.to_string(), branch_results(c, &tests));
@@ -519,6 +593,7 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
             ClauseSource {
                 source: source.clone(),
                 status,
+                gap,
                 scenarios: tests.len(),
                 exercised,
                 detail,
@@ -534,6 +609,7 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
             .or_insert_with(|| ClauseSource {
                 source: source.clone(),
                 status: ClauseStatus::ManualPending,
+                gap: Some(m.gap),
                 scenarios: 0,
                 exercised: Some(0),
                 detail: None,
@@ -553,6 +629,7 @@ fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
         let e = out.entry(r.clause.clone()).or_insert_with(|| ClauseSource {
             source: cov.source.clone(),
             status: ClauseStatus::Skipped,
+            gap: Some(Gap::Skipped),
             scenarios: 0,
             exercised: Some(0),
             detail: None,
@@ -565,12 +642,14 @@ fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
                 e.scenarios += 1;
                 if e.status == ClauseStatus::Skipped {
                     e.status = ClauseStatus::Passed;
+                    e.gap = None;
                 }
             }
             Outcome::Failed(msg) => {
                 e.scenarios += 1;
                 if e.status != ClauseStatus::Failed {
                     e.status = ClauseStatus::Failed;
+                    e.gap = Some(Gap::Violated);
                     e.detail = Some(first_line(msg));
                     e.scenario = Some(r.test.clone());
                 }
@@ -714,6 +793,7 @@ pub fn build_report(
                 detail: decisive.and_then(|s| s.detail.clone()),
                 scenario: decisive.and_then(|s| s.scenario.clone()),
                 reason: decisive.and_then(|s| s.reason.clone()),
+                gap: decisive.and_then(|s| s.gap),
                 scenarios,
                 exercised,
                 condition: conditions
@@ -784,6 +864,18 @@ pub fn build_report(
         manual_pending: count(ClauseStatus::ManualPending),
         tests_run: runs.iter().map(|r| r.results.len()).sum(),
         conditions: summarize_conditions(&clauses, runs),
+        gaps: clauses
+            .iter()
+            .filter_map(|c| c.gap)
+            .fold(BTreeMap::new(), |mut m, g| {
+                *m.entry(g).or_default() += 1;
+                m
+            }),
+        // Every manifest of one intent file lists the same.
+        intents_without_example: runs
+            .first()
+            .map(|r| r.manifest.intents_without_example.clone())
+            .unwrap_or_default(),
     };
     let pending = summary.manual_pending + summary.skipped + summary.unexercised;
     let unexpected_passes: Vec<String> = match expect {

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use intent_lang_accept::binding::load_binding;
-use intent_lang_accept::codegen::{generate, GenRequest, Manifest, ManualItem};
+use intent_lang_accept::codegen::{generate, Gap, GenRequest, Manifest, ManualItem};
 use intent_lang_accept::coverage::{check_coverage, load_coverage, CoverageFormat};
 use intent_lang_accept::report::{
     build_report, BindingRun, ClauseStatus, Expect, GateMode, TestResult, Verdict,
@@ -37,6 +37,7 @@ fn all_pass(m: &Manifest) -> Vec<TestResult> {
         .map(|t| TestResult {
             name: t.name.clone(),
             failure: None,
+            observed: Vec::new(),
         })
         .collect()
 }
@@ -51,6 +52,7 @@ fn blackbox_all_manual(python: &Manifest) -> Manifest {
         .iter()
         .map(|id| ManualItem {
             clause_id: id.clone(),
+            gap: Gap::NotObservable,
             reason: "no observation through the public API".to_string(),
         })
         .collect();
@@ -123,6 +125,7 @@ fn a_failure_in_any_binding_fails_the_clause() {
             failure: (t.scenario == "happy").then(|| {
                 "clause TransferSafe/debit violated: (sender.balance' == ...)".to_string()
             }),
+            observed: Vec::new(),
         })
         .collect();
     let runs = [
@@ -342,6 +345,7 @@ fn expect_fail_passes_only_when_every_generated_test_failed() {
     let result = |name: &str, failure: Option<&str>| TestResult {
         name: name.to_string(),
         failure: failure.map(str::to_string),
+        observed: Vec::new(),
     };
     let all_failed: Vec<TestResult> = python
         .tests

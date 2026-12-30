@@ -164,7 +164,8 @@ fn every_adapter_reaches_the_same_clause_verdicts_on_the_transfer_fixture() {
 /// `retention.intent` has one example and three conditional rules. The
 /// defect ignores two of the conditions, which neither the example nor a
 /// single feasible state shows: every adapter must run a scenario for each
-/// way a condition can hold and blame exactly those two rules.
+/// way a condition can hold and blame exactly those two rules. A fourth rule
+/// depends on the state afterwards; every adapter must record that it held.
 #[test]
 fn every_adapter_catches_an_implementation_that_ignores_a_condition() {
     let statuses = |due, failed_kept, kept| {
@@ -174,6 +175,7 @@ fn every_adapter_catches_an_implementation_that_ignores_a_condition() {
             ("Reclaim/failed_kept", failed_kept),
             ("Reclaim/frame", "passed"),
             ("Reclaim/kept", kept),
+            ("Reclaim/only_expired", "passed"),
         ])
     };
     let scratch = tempfile::tempdir().unwrap();
@@ -212,7 +214,7 @@ fn every_adapter_catches_an_implementation_that_ignores_a_condition() {
             "{binding}"
         );
         assert_eq!(
-            report["summary"]["conditions"]["branches_exercised"], 4,
+            report["summary"]["conditions"]["branches_exercised"], 5,
             "{binding}"
         );
         let (code, report) = run(Some("1"));

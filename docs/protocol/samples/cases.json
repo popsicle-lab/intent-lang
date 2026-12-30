@@ -26,6 +26,8 @@
       "meaning": "枚举值改名是推测，列在 `assumed_renames`；目标改了名字，靠 `@id` 认出是同一个" },
     { "name": "impact/reworded", "args": ["impact", "docs/protocol/samples/diff/renamed/old", "docs/protocol/samples/diff/renamed/new"], "exit": 0,
       "meaning": "操作只换了写法，`affected_goals` 为空；`diff` 里仍列出改动" },
+    { "name": "check/safety", "args": ["check", "docs/protocol/samples/check/safety"], "exit": 0,
+      "meaning": "操作会破坏安全规则（`violates`，附例子）、规则依赖的字段改成什么没有说（`undescribed`），带保护的操作与只读操作不报。都是警告，不影响退出码" },
     { "name": "symbols/grouped", "args": ["symbols", "docs/protocol/samples/symbols/grouped"], "exit": 0,
       "meaning": "有 `product` 声明，能力按声明顺序；目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `\"\"`" },
     { "name": "symbols/ungrouped", "args": ["symbols", "docs/protocol/samples/symbols/ungrouped"], "exit": 0,

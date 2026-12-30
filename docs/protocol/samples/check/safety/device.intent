@@ -1,0 +1,8 @@
+enum Motion { Still, Moving }
+type Device { estop: Bool  motion: Motion  shadow: Int }
+
+goal "急停时设备不动" { realized_by: [StoppedStaysStill, ClearShadow, StartAction, StartSafely, ReadShadow] }
+
+safety StoppedStaysStill(d: Device) {
+  invariant d.estop ==> d.motion == Still
+}

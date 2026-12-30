@@ -25,6 +25,7 @@
 | `diff/undetermined` | 0 | 前提换了字段，比较不了：`undetermined`，`reason.code` 为 `fields-changed`；结果没变，仍能判断 |
 | `diff/renamed` | 0 | 枚举值改名是推测，列在 `assumed_renames`；目标改了名字，靠 `@id` 认出是同一个 |
 | `impact/reworded` | 0 | 操作只换了写法，`affected_goals` 为空；`diff` 里仍列出改动 |
+| `check/safety` | 0 | 操作会破坏安全规则（`violates`，附例子）、规则依赖的字段改成什么没有说（`undescribed`），带保护的操作与只读操作不报。都是警告，不影响退出码 |
 | `symbols/grouped` | 0 | 有 `product` 声明，能力按声明顺序；目标有分组、理由、衡量方式。没写是 `null`，写了空字符串是 `""` |
 | `symbols/ungrouped` | 0 | 没有任何注解也合法：`kind`、`group`、`id` 都是 `null` |
 | `symbols/cross-file` | 0 | 目标与操作在不同文件：`realizers[].declared_in` 指到声明处，`Archive` 没有声明所以为空。被两个文件导入的类型只在声明它的文件里列一次 |
@@ -41,7 +42,9 @@
 - `manual-pending`：机器检查不了，要人来确认；
 - `blocked`、`skipped`：这次没有得到结论。
 
-`exercised` 为 `null`、分支为 `undetermined`，或原因里说求解器没有答案，都是“不知道”，不能当作已验证，也不能当作不可能。
+`exercised` 为 `null`、分支为 `undetermined`，或 `gap` 为 `condition-unknown`，都是“不知道”，不能当作已验证，也不能当作不可能。
+
+要统计或决定下一步做什么，用 `gap`（每条子句一个原因代码）和 `summary.gaps`（各原因的条数），不要去匹配 `reason` 的文字。
 
 ## 怎么读规格对比
 

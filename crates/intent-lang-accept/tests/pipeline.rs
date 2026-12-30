@@ -112,6 +112,7 @@ fn report_attributes_failure_to_blamed_clause_only() {
             } else {
                 None
             },
+        observed: Vec::new(),
         })
         .collect();
 
