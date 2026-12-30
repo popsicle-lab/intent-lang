@@ -1,6 +1,6 @@
 ---
 name: implement-testspec
-description: 从 .intent 的 testspec 出发落地可执行验收：起草 .intent.bind.toml binding（Python / Go / Rust 适配器，LLM 起草、人工确认），跑 intent accept gen/run，处理 acceptance_report 中的 failed/blocked/manual-pending 项。当用户要"实现测试"、"落地 testspec"、"写 binding"、"跑验收"或验证实现是否满足 .intent 需求时使用。本技能只做验收侧，不修改 .intent 需求文件——需求由 write-intent 技能在独立会话中产出（反勾结原则，见 docs/lang/LLM.md）。
+description: 从 .intent 的 testspec 出发落地可执行验收：起草 .intent.bind.toml binding（Python / Go / Rust 适配器，LLM 起草、人工确认），跑 intent accept gen/run，处理 acceptance_report 中的 failed/blocked/unexercised/manual-pending 项。当用户要"实现测试"、"落地 testspec"、"写 binding"、"跑验收"或验证实现是否满足 .intent 需求时使用。本技能只做验收侧，不修改 .intent 需求文件——需求由 write-intent 技能在独立会话中产出（反勾结原则，见 docs/lang/LLM.md）。
 ---
 
 # testspec → 可执行验收（binding 起草 + accept 管线）
@@ -170,10 +170,22 @@ intent accept run <file>.intent --binding a.bind.toml --binding b.bind.toml --co
 |--------|------|------|
 | `failed` | 实现违反该子句（`detail` 有失败消息，`scenario` 有场景） | 是**实现的 bug**，修实现，不许改需求或 binding 来"消音" |
 | `blocked` | 同测试内更早断言失败，从未被求值 | 先修上游 failed，重跑 |
+| `unexercised` | 子句是 `A ==> B`，场景都通过但 `A` 从没成立过，等于没检查 | 看 `reason`，见下 |
 | `skipped` | 只有被跳过的手写测试声称覆盖它 | 让那个测试真正跑起来 |
 | `manual-pending` | 不可机检 | 进第 5 步 |
 
 一条子句在一份绑定里是人工项、在另一份里机器通过，合并后算 `passed`。
+
+带条件的子句（`A ==> B`）看 `condition.branches[]`：条件的每一种成立方式（`||` 的两边各一种）
+有没有场景。生成器会为每一种方式求一个场景，求不出时：
+
+- `unexercised`：没有场景。请需求方补一个让条件成立的 `example`，或用 `--coverage` 并入检查它的手写测试；
+- `unreachable`：满足所有 `require` 时条件不可能成立，多半是需求写错了；
+- `contradictory`：条件成立时各子句的要求互相矛盾，是需求的错误；
+- `undetermined`：条件用到操作之后的值（或绑定的 `construct` 没设置的字段），看不出成没成立。
+  能补 `construct` 就补，否则列给用户，不要当作已验证。
+
+需求的问题报告给用户，由写需求的会话修改，不要在本会话改 `.intent`。
 
 binding 写错（如 `read` 表达式拼错属性名）也会表现为 failed，先核对
 `detail` 里的实际值再下结论。Go、Rust 的测试编译不过时退出码 2，输出里有编译错误。
@@ -210,5 +222,5 @@ Go、Rust 下被测接口要先存在，用 `panic("not implemented")` / `todo!(
 
 ## 验收标准
 
-`intent accept run --gate strict` 退出码 0（全部子句 passed、无 pending、无 skipped），
+`intent accept run --gate strict` 退出码 0（全部子句 passed、无 pending、无 skipped、无 unexercised），
 或所有剩余 pending 项已向用户交代清楚并获得确认。

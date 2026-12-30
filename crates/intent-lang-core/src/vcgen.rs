@@ -76,7 +76,7 @@ pub fn intent_frame(intent: &IntentDecl) -> Option<BTreeSet<String>> {
 
 /// Flatten a path expression (`sender.balance`) into `"sender.balance"`.
 /// Returns None for non-path expressions.
-fn expr_path(e: &Expr) -> Option<String> {
+pub(crate) fn expr_path(e: &Expr) -> Option<String> {
     match e {
         Expr::Ident(n) => Some(n.clone()),
         Expr::FieldAccess(base, field) => Some(format!("{}.{field}", expr_path(&base.node)?)),
@@ -86,7 +86,7 @@ fn expr_path(e: &Expr) -> Option<String> {
 }
 
 /// Collect all paths that appear under a Prime node.
-fn collect_primed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
+pub(crate) fn collect_primed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
     match &expr.node {
         Expr::Prime(inner) => {
             if let Some(p) = expr_path(&inner.node) {
@@ -121,7 +121,7 @@ fn collect_primed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
 }
 
 /// Build a path expression AST node from a flattened path like `sender.balance`.
-fn path_to_expr(path: &str) -> Spanned<Expr> {
+pub(crate) fn path_to_expr(path: &str) -> Spanned<Expr> {
     let span = Span::new(0, 0);
     let mut parts = path.split('.');
     let first = parts.next().unwrap();
@@ -217,7 +217,7 @@ fn unprime_expr(expr: &Spanned<Expr>) -> Spanned<Expr> {
 }
 
 /// Does this expression mention the post-state anywhere?
-fn mentions_post_state(expr: &Spanned<Expr>) -> bool {
+pub(crate) fn mentions_post_state(expr: &Spanned<Expr>) -> bool {
     match &expr.node {
         Expr::Prime(_) => true,
         Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StringLit(_) | Expr::Ident(_) => false,
@@ -314,7 +314,7 @@ pub fn invariant_assumption(expr: &Spanned<Expr>) -> Option<Spanned<Expr>> {
 }
 
 /// Collect the paths that appear outside any Prime node.
-fn collect_unprimed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
+pub(crate) fn collect_unprimed_paths(expr: &Spanned<Expr>, out: &mut BTreeSet<String>) {
     match &expr.node {
         Expr::Ident(name) => {
             out.insert(name.clone());

@@ -63,6 +63,23 @@ BANK_DEMO_BUGGY=1 intent accept run transfer.intent
 退出码非零。`crates/intent-lang-cli/tests/adapters.rs` 对三个适配器各跑一遍
 有缺陷与无缺陷的情形，比较逐子句的结论。
 
+## 带条件的规则
+
+规则写成 `A ==> B` 时，`A` 不成立它就自动为真，测试什么也没检查到。
+[retention/](retention/) 演示这种情况：三条带条件的清理规则，只有一个例子，
+同样有 Python、Go、Rust 三份实现和绑定。
+
+```sh
+cd retention
+intent accept run retention.intent
+RETENTION_DEMO_BUGGY=1 intent accept run retention.intent
+```
+
+生成器为条件的每一种成立方式造一个场景（`||` 的两边各一个），所以“被钉住的和
+校验失败的也删”这个缺陷会让 `Reclaim/kept` 与 `Reclaim/failed_kept` 失败。
+条件在所有场景里都没成立过的规则报 `unexercised`，strict 门禁不通过：
+补一个让条件成立的 `example`；报告说条件不可能成立时，是需求写错了。
+
 ## 同时验收三份实现
 
 装齐三个工具链后，可以重复传入 `--binding`，把三份实现的结果合并到同一份报告中。此时要显式列出 Python 绑定。

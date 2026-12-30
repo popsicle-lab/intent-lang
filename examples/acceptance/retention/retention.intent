@@ -1,0 +1,36 @@
+// ============================================================
+// 验收管线示例：带条件的规则（A ==> B）
+// 条件不成立时规则自动为真，测试什么也没检查到。生成器为每条规则的
+// 每一种成立方式各造一个场景；这里只给一个例子，其余场景由求解器补上。
+// 配套：retention_demo.py、go/、rust/（被测实现与各自的绑定）
+// 运行：intent accept run examples/acceptance/retention/retention.intent
+// ============================================================
+
+type Backup {
+  expired: Bool
+  pinned: Bool
+  failed: Bool
+  deleted: Bool
+}
+
+goal "到期的备份要清理，被钉住或校验失败的绝不能删" {
+  rationale: "误删还要用的备份无法挽回"
+  stakeholder: ["ops"]
+  measure: "清理后被钉住或校验失败的备份都还在"
+  realized_by: [Reclaim]
+}
+
+intent Reclaim(b: Backup) {
+  modifies b.deleted
+
+  require fresh: b.deleted == false
+
+  ensure due:         (b.expired && b.pinned == false && b.failed == false) ==> b.deleted'
+  ensure kept:        (b.expired == false || b.pinned) ==> b.deleted' == false
+  ensure failed_kept: b.failed ==> b.deleted' == false
+}
+
+example Reclaim "到期就删" {
+  given:  { b.expired: true, b.pinned: false, b.failed: false, b.deleted: false }
+  expect: { b.deleted': true }
+}

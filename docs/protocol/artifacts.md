@@ -15,7 +15,7 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `kind` | string | 工件类型，即本文各节标题 |
-| `schema_version` | int | 工件结构版本，当前为 `1` |
+| `schema_version` | int | 工件结构版本，各工件单独计：`intent.acceptance_report` 为 `2`，其余为 `1` |
 | `tool` | object | `{name, version, commit}`。`commit` 是构建时的源码提交号，从 crates.io 构建时为 `null` |
 
 路径按命令行给出的形式输出，分隔符统一为 `/`。
@@ -616,37 +616,57 @@
 
 `adapter` 是 `python-pytest`、`go-test` 或 `rust-cargo`；`test_file` 是生成的测试文件（Python 写在 `<目录>/<绑定名>/`，Go 写进绑定 `meta.target` 指向的包目录，Rust 写进 crate 的 `tests/`）；`tests[].name` 是测试运行器报告的名字；`binding_name` 取绑定的 `meta.name`，没写时是绑定文件名。
 
+`conditions[]` 列出每条机器检查的带条件子句（`A ==> B`）。`branches[]` 是条件成立的每一种方式，条件里每个 `||` 的两边各一种；`tests` 是初始状态让它成立的测试，`tests_apart` 是其中该子句的其它方式都不成立的测试（需求不允许单独成立时不作要求），`undetermined_tests` 是从初始状态看不出的测试（条件用到操作之后的值，或 `construct` 没有设置的字段）。`reach` 为 `reachable`、`unreachable`（满足所有 `require` 时条件不可能成立）、`contradictory`（条件成立时各子句的要求互相矛盾）或 `unknown`，后三种有 `reason`。
+
 ```json
 {
   "kind": "intent.acceptance_manifest",
   "schema_version": 1,
   "tool": {
     "name": "intent",
-    "version": "0.3.1",
-    "commit": "dce1e63"
+    "version": "0.5.0",
+    "commit": "9269edf"
   },
-  "intent_file": "examples/acceptance/transfer.intent",
-  "binding_file": "examples/acceptance/transfer.intent.bind.toml",
+  "intent_file": "examples/acceptance/retention/retention.intent",
+  "binding_file": "examples/acceptance/retention/retention.intent.bind.toml",
   "binding_name": "python",
   "adapter": "python-pytest",
   "test_file": "intent-accept/python/test_acceptance.py",
   "tests": [
     {
-      "name": "test_TransferSafe__example_0_____",
+      "name": "test_Reclaim__example_0_____",
       "scenario": "example[0]",
       "clause_ids": [
-        "TransferSafe/debit"
+        "Reclaim/example[0]"
       ],
       "expect_reject": false
     }
   ],
   "manual_items": [],
   "machine_clause_ids": [
-    "TransferSafe/active"
+    "Reclaim/due"
+  ],
+  "conditions": [
+    {
+      "clause_id": "Reclaim/due",
+      "branches": [
+        {
+          "condition": "((b.expired && (b.pinned == false)) && (b.failed == false))",
+          "reach": "reachable",
+          "tests": [
+            "test_Reclaim__example_0_____"
+          ],
+          "tests_apart": [
+            "test_Reclaim__example_0_____"
+          ],
+          "undetermined_tests": []
+        }
+      ]
+    }
   ],
   "goal_clauses": {
-    "转账绝不能凭空创造或销毁资金": [
-      "TransferSafe/positive"
+    "到期的备份要清理，被钉住或校验失败的绝不能删": [
+      "Reclaim/fresh"
     ]
   }
 }
@@ -664,21 +684,21 @@
 ```json
 {
   "kind": "intent.acceptance_report",
-  "schema_version": 1,
+  "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.4.0",
-    "commit": "0000000"
+    "version": "0.5.0",
+    "commit": "9269edf"
   },
-  "file": "examples/acceptance/transfer.intent",
+  "file": "examples/acceptance/retention/retention.intent",
   "sources": [
     {
       "kind": "binding",
       "name": "python",
-      "file": "examples/acceptance/transfer.intent.bind.toml",
+      "file": "examples/acceptance/retention/retention.intent.bind.toml",
       "adapter": "python-pytest",
-      "tests_run": 9,
-      "machine_clauses": 9,
+      "tests_run": 4,
+      "machine_clauses": 5,
       "manual_items": 0
     },
     {
@@ -692,25 +712,36 @@
   ],
   "clauses": [
     {
-      "id": "TransferSafe/active",
+      "id": "Reclaim/due",
       "status": "passed",
-      "scenarios": 2,
+      "scenarios": 4,
+      "exercised": 1,
+      "condition": {
+        "branches": [
+          {
+            "condition": "((b.expired && (b.pinned == false)) && (b.failed == false))",
+            "status": "exercised",
+            "exercised": 1
+          }
+        ]
+      },
       "sources": [
         {
           "source": "python",
           "status": "passed",
-          "scenarios": 2
+          "scenarios": 4,
+          "exercised": 1
         }
       ]
     }
   ],
   "goals": [
     {
-      "name": "转账绝不能凭空创造或销毁资金",
+      "name": "到期的备份要清理，被钉住或校验失败的绝不能删",
       "machine": {
-        "passed": 6,
+        "passed": 3,
         "failed": 0,
-        "total": 6
+        "total": 3
       },
       "manual": {
         "confirmed": 0,
@@ -719,12 +750,25 @@
     }
   ],
   "summary": {
-    "passed": 9,
+    "passed": 5,
     "failed": 0,
+    "unexercised": 0,
     "blocked": 0,
     "skipped": 0,
     "manual_pending": 0,
-    "tests_run": 9
+    "tests_run": 4,
+    "conditions": {
+      "clauses": 3,
+      "clauses_unexercised": 0,
+      "clauses_undetermined": 0,
+      "branches": 4,
+      "branches_exercised": 4,
+      "branches_unexercised": 0,
+      "branches_unreachable": 0,
+      "branches_contradictory": 0,
+      "branches_undetermined": 0,
+      "tests_added": 2
+    }
   },
   "gate": {
     "mode": "strict",
@@ -736,21 +780,38 @@
 
 `sources[]` 列出结果的来源。`kind: binding` 是一份绑定：`adapter`、`tests_run`，以及 `machine_clauses`（生成了测试的子句数）与 `manual_items`（人工项数），两者之比就是该适配器能机器检查的比例。`kind: external` 是一份外部覆盖：`format`（`junit` | `json`）、`results`（带子句标签的结果数）、`untagged`（JUnit 里没有子句标签、被忽略的用例数）。
 
-`clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源失败即 `failed`；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `blocked`、`skipped`、`manual-pending`。`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
+`clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源失败即 `failed`；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `unexercised`、`blocked`、`skipped`、`manual-pending`。`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
+
+`scenarios` 是求值过这条子句的场景数；`exercised` 是其中子句的条件成立的场景数，没有条件的子句等于 `scenarios`。条件不成立时 `A ==> B` 自动为真，这样的场景什么也没检查到。没有场景确定成立、又有场景看不出时（条件用到操作之后的值）`exercised` 为 `null`，状态仍按场景结果给出，`summary.conditions.clauses_undetermined` 计数。外部覆盖的用例一律算行使过。
 
 | `clauses[].status` | 含义 | 算作通过 |
 |---|---|---|
 | `passed` | 行使这条子句的所有场景都通过 | 是 |
 | `failed` | 至少一个场景失败（`detail`、`scenario` 定位） | — |
-| `blocked` | 从未被求值（同一测试里更早的断言先失败了），绝不显示为通过 | 否 |
+| `unexercised` | 场景都通过，但子句的条件在其中从没成立过，等于没有检查（`reason` 写明是缺例子，还是需求本身让条件不可能成立） | 否 |
+| `blocked` | 从未被求值（同一测试里更早的断言先失败了），或只在条件不成立的场景里求值过，绝不显示为通过 | 否 |
 | `skipped` | 只有被跳过的外部用例声称覆盖它 | 否 |
 | `manual-pending` | 不能机器检查，进人工清单 | 否 |
 
+`clauses[].condition.branches[]`（只有带条件的子句有）是条件成立的每一种方式：`exercised` 是求值过、且只有这一种方式成立的场景数（需求不允许单独成立时，成立就算）；`status` 为：
+
+| `status` | 含义 |
+|---|---|
+| `exercised` | 至少一个场景 |
+| `unexercised` | 没有场景 |
+| `unreachable` | 满足所有 `require` 时不可能成立，多半是需求写错了 |
+| `contradictory` | 它成立时各子句的要求互相矛盾 |
+| `undetermined` | 从初始状态看不出 |
+
+只要有一种方式行使过，子句就可以是 `passed`；其余方式看这里。`summary.conditions` 是合计：带条件的子句数（`clauses`）、从没行使过与看不出的子句数、各状态的方式数，以及为了让条件成立而生成的测试数（`tests_added`）。
+
 特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 
-门禁：`strict` 下 `failed`、`manual_pending` 或 `skipped` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。
+门禁：`strict` 下 `failed`、`manual_pending`、`skipped` 或 `unexercised` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。
 
 `--expect fail`（`gate.expect: fail`）用于先写测试、后实现的规约流程：测试在实现之前生成，此刻应当全部失败。至少跑了一个生成的测试、且没有一个通过时 `verdict` 为 `pass`；否则为 `fail`，`gate.unexpected_passes` 列出已经通过的测试（`<绑定名>:<测试名>`，只在非空时出现）。外部覆盖与人工项不参与这一判定，子句的 `status` 照常如实报告。被测接口要先存在（Go、Rust 下用 `panic` / `todo!()` 占位），编译失败属于基础设施错误。基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求类型检查失败）退出码 2。
+
+**从 `schema_version` 1 升级**：`status` 多一个取值 `unexercised`，此前这些子句是 `passed`；`summary` 多 `unexercised` 与 `conditions`；`clauses[]` 与 `sources[]` 多 `exercised`。
 
 每份绑定的清单写在 `<目录>/<绑定名>/acceptance_manifest.json`，绑定名取 `meta.name`（没写时是绑定文件名），多份绑定的名字必须不同。
 

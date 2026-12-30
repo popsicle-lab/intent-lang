@@ -39,9 +39,9 @@ fn tool_available(program: &str, args: &[&str]) -> bool {
 /// `true` when the adapter's toolchain is present; otherwise the case is
 /// skipped, unless the named variable demands it (CI sets them).
 fn toolchain(binding: &str) -> bool {
-    let (available, require) = match binding {
-        "go/transfer.intent.bind.toml" => (tool_available("go", &["version"]), "INTENT_REQUIRE_GO"),
-        "transfer.intent.bind.toml" => (
+    let (available, require) = match binding.split('/').next() {
+        Some("go") => (tool_available("go", &["version"]), "INTENT_REQUIRE_GO"),
+        Some("transfer.intent.bind.toml" | "retention.intent.bind.toml") => (
             tool_available("python3", &["-m", "pytest", "--version"]),
             "INTENT_REQUIRE_PYTEST",
         ),
@@ -157,6 +157,70 @@ fn every_adapter_reaches_the_same_clause_verdicts_on_the_transfer_fixture() {
             debit["detail"],
             "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))",
             "{binding}"
+        );
+    }
+}
+
+/// `retention.intent` has one example and three conditional rules. The
+/// defect ignores two of the conditions, which neither the example nor a
+/// single feasible state shows: every adapter must run a scenario for each
+/// way a condition can hold and blame exactly those two rules.
+#[test]
+fn every_adapter_catches_an_implementation_that_ignores_a_condition() {
+    let statuses = |due, failed_kept, kept| {
+        expected(&[
+            ("Reclaim/due", due),
+            ("Reclaim/example[0]", "passed"),
+            ("Reclaim/failed_kept", failed_kept),
+            ("Reclaim/frame", "passed"),
+            ("Reclaim/kept", kept),
+        ])
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    copy_dir(
+        &root().join("examples/acceptance/retention"),
+        scratch.path(),
+    );
+    for binding in [
+        "retention.intent.bind.toml",
+        "go/retention.intent.bind.toml",
+        "rust/retention.intent.bind.toml",
+    ] {
+        if !toolchain(binding) {
+            eprintln!("skipping {binding}: toolchain unavailable");
+            continue;
+        }
+        let run = |buggy: Option<&str>| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_intent"));
+            cmd.current_dir(scratch.path())
+                .args(["--format", "json", "accept", "run", "retention.intent"])
+                .args(["--binding", binding, "--out", "out"]);
+            if let Some(v) = buggy {
+                cmd.env("RETENTION_DEMO_BUGGY", v);
+            }
+            let out = cmd.output().unwrap();
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+                panic!("{binding}: {e}\n{}", String::from_utf8_lossy(&out.stderr))
+            });
+            (out.status.code(), report)
+        };
+        let (code, report) = run(None);
+        assert_eq!(code, Some(0), "{binding}");
+        assert_eq!(
+            clause_statuses(&report),
+            statuses("passed", "passed", "passed"),
+            "{binding}"
+        );
+        assert_eq!(
+            report["summary"]["conditions"]["branches_exercised"], 4,
+            "{binding}"
+        );
+        let (code, report) = run(Some("1"));
+        assert_eq!(code, Some(1), "{binding} with the defect");
+        assert_eq!(
+            clause_statuses(&report),
+            statuses("passed", "failed", "failed"),
+            "{binding} with the defect"
         );
     }
 }

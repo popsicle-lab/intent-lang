@@ -11,10 +11,10 @@ use std::process;
 use colored::Colorize;
 use intent_lang_accept::binding::{load_binding, Binding};
 use intent_lang_accept::check::{check_binding, BindingCheck, Finding};
-use intent_lang_accept::codegen::{generate, slug, GenRequest, Manifest};
+use intent_lang_accept::codegen::{generate, slug, BranchReach, GenRequest, Manifest};
 use intent_lang_accept::coverage::{check_coverage, load_coverage, ExternalCoverage};
 use intent_lang_accept::report::{
-    build_report, BindingRun, ClauseStatus, Expect, GateMode, Verdict,
+    build_report, BindingRun, BranchStatus, ClauseStatus, Expect, GateMode, Verdict,
 };
 use intent_lang_core::typeck::check_program;
 use intent_lang_core::DiagLevel;
@@ -267,6 +267,25 @@ pub(crate) fn gen(file: &PathBuf, bindings: Vec<PathBuf>, out: &Path) {
                 println!("    • {} — {}", item.clause_id.yellow(), item.reason);
             }
         }
+        let unmet: Vec<_> = m
+            .conditions
+            .iter()
+            .flat_map(|c| c.branches.iter().map(move |b| (&c.clause_id, b)))
+            .filter(|(_, b)| b.tests_apart.is_empty())
+            .collect();
+        if !unmet.is_empty() {
+            println!(
+                "\n  {}",
+                "Conditions no generated test makes hold:".yellow().bold()
+            );
+            for (id, b) in unmet {
+                let why = match (b.reach, &b.reason) {
+                    (BranchReach::Reachable, _) | (_, None) => "no test could be generated",
+                    (_, Some(r)) => r,
+                };
+                println!("    • {} when {} — {why}", id.yellow(), b.condition);
+            }
+        }
     }
     println!();
 }
@@ -355,6 +374,12 @@ pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
                             println!("       scenario: {s}");
                         }
                     }
+                    ClauseStatus::Unexercised => println!(
+                        "  {} {} — unexercised ({}){via}",
+                        "⚠️".yellow(),
+                        c.id.yellow(),
+                        c.reason.as_deref().unwrap_or("")
+                    ),
                     ClauseStatus::Blocked => println!(
                         "  {} {} — blocked ({}){via}",
                         "⚠️".yellow(),
@@ -370,6 +395,16 @@ pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
                         c.id.yellow(),
                         c.reason.as_deref().unwrap_or("")
                     ),
+                }
+                for b in c.condition.iter().flat_map(|k| &k.branches) {
+                    let status = match b.status {
+                        BranchStatus::Exercised => continue,
+                        BranchStatus::Unexercised => "never held on its own",
+                        BranchStatus::Unreachable => "can never hold",
+                        BranchStatus::Contradictory => "contradicts the other clauses",
+                        BranchStatus::Undetermined => "not known whether it held",
+                    };
+                    println!("       {} {}: {status}", "when".dimmed(), b.condition);
                 }
             }
             if !report.goals.is_empty() {
@@ -387,10 +422,11 @@ pub(crate) fn run(file: &PathBuf, args: RunArgs, fmt: OutputFormat) {
             let s = &report.summary;
             let verdict = report.gate.verdict.as_str();
             println!(
-                "\n  {} {} passed · {} failed · {} blocked · {} skipped · {} manual-pending · gate[{}] = {}\n",
+                "\n  {} {} passed · {} failed · {} unexercised · {} blocked · {} skipped · {} manual-pending · gate[{}] = {}\n",
                 "Summary:".bold(),
                 s.passed.to_string().green(),
                 s.failed.to_string().red(),
+                s.unexercised.to_string().yellow(),
                 s.blocked,
                 s.skipped,
                 s.manual_pending.to_string().yellow(),

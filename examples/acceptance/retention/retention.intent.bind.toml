@@ -1,0 +1,23 @@
+[meta]
+intent_file = "retention.intent"
+adapter = "python-pytest"
+target = "retention_demo"
+name = "python"
+
+[types.Backup]
+construct = "retention_demo.Backup(expired={expired}, pinned={pinned}, failed={failed}, deleted={deleted})"
+
+[state."Backup.expired"]
+read = "{self}.expired"
+
+[state."Backup.pinned"]
+read = "{self}.pinned"
+
+[state."Backup.failed"]
+read = "{self}.failed"
+
+[state."Backup.deleted"]
+read = "{self}.deleted"
+
+[ops.Reclaim]
+call = "retention_demo.reclaim({b})"

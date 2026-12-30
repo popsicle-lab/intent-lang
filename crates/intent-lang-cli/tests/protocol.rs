@@ -11,6 +11,7 @@ use serde_json::Value;
 
 const F: &str = "crates/intent-lang-cli/tests/fixtures/protocol";
 const ACC: &str = "examples/acceptance/transfer.intent";
+const CONDITIONAL: &str = "examples/acceptance/retention/retention.intent";
 
 /// Paths whose object keys are data (dimension names, fact kinds, named
 /// annotation arguments), not schema.
@@ -141,7 +142,7 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
         "intent.acceptance_manifest" => {
             Command::new(env!("CARGO_BIN_EXE_intent"))
                 .current_dir(root())
-                .args(["accept", "gen", ACC, "--out", s])
+                .args(["accept", "gen", CONDITIONAL, "--out", s])
                 .output()
                 .unwrap();
             serde_json::from_str(
@@ -162,7 +163,7 @@ fn actual(kind: &str, scratch: &Path) -> Option<Value> {
             intent(&[
                 "accept",
                 "run",
-                ACC,
+                CONDITIONAL,
                 "--out",
                 s,
                 "--coverage",

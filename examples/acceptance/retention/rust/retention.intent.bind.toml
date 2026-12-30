@@ -1,0 +1,25 @@
+# rust-cargo binding of ../retention.intent to the retention_demo crate.
+
+[meta]
+intent_file = "../retention.intent"
+adapter = "rust-cargo"
+target = "."
+name = "rust"
+
+[types.Backup]
+construct = "retention_demo::Backup { expired: {expired}, pinned: {pinned}, failed: {failed}, deleted: {deleted} }"
+
+[state."Backup.expired"]
+read = "{self}.expired"
+
+[state."Backup.pinned"]
+read = "{self}.pinned"
+
+[state."Backup.failed"]
+read = "{self}.failed"
+
+[state."Backup.deleted"]
+read = "{self}.deleted"
+
+[ops.Reclaim]
+call = "retention_demo::reclaim(&mut {b})"

@@ -103,19 +103,20 @@ struct FieldInfo {
 }
 
 struct TypeInfo {
-    /// struct_name -> { field_name -> smt_sort }
-    structs: HashMap<String, HashMap<String, FieldInfo>>,
+    /// struct_name -> { field_name -> smt_sort }, ordered so that the same
+    /// program always yields the same query and model.
+    structs: BTreeMap<String, BTreeMap<String, FieldInfo>>,
     enums: HashSet<String>,
 }
 
 impl TypeInfo {
     fn from_program(prog: &Program) -> Self {
-        let mut structs = HashMap::new();
+        let mut structs = BTreeMap::new();
         let mut enums = HashSet::new();
         for decl in &prog.declarations {
             match &decl.node {
                 Declaration::Type(t) => {
-                    let mut fields = HashMap::new();
+                    let mut fields = BTreeMap::new();
                     for f in &t.fields {
                         fields.insert(
                             f.name.clone(),

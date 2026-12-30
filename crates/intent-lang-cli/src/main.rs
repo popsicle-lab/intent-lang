@@ -197,6 +197,13 @@ pub(crate) fn display(p: &std::path::Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
+fn schema_version(kind: &str) -> u32 {
+    match kind {
+        "intent.acceptance_report" => 2,
+        _ => check::SCHEMA_VERSION,
+    }
+}
+
 static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
 
 /// Serialize an artifact: `kind`, `schema_version` and `tool` first, then
@@ -204,7 +211,7 @@ static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
 pub(crate) fn artifact<T: Serialize>(kind: &str, head: serde_json::Value, body: &T) -> String {
     let mut out = serde_json::Map::new();
     out.insert("kind".into(), kind.into());
-    out.insert("schema_version".into(), check::SCHEMA_VERSION.into());
+    out.insert("schema_version".into(), schema_version(kind).into());
     out.insert("tool".into(), serde_json::to_value(tool_info()).unwrap());
     if let serde_json::Value::Object(h) = head {
         out.extend(h);
