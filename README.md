@@ -42,11 +42,6 @@ exactly where their rules conflict before anyone writes the checkout code.
 [Download the CLI](docs/DOWNLOAD.md) for Linux, macOS, or Windows and put `intent`
 on your `PATH`. Z3 is included.
 
-> This page describes the main branch. The latest release, 0.5.0, does not have
-> `intent explore`, `intent replay`, `intent diff` between directories, state
-> machines and product data in `intent symbols`, or the `unexercised` status.
-> For those, [build from source](#build-and-contribute).
-
 Save this as `delivery.intent`. Amounts are in whole yuan. A coupon with zero
 threshold and zero discount represents an order without a coupon.
 
