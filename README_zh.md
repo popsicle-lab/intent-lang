@@ -37,9 +37,6 @@ intent-lang 是一门内置**形式化验证**的需求建模语言。你可以�
 
 [下载命令行工具](docs/DOWNLOAD_zh.md)，选择对应的 Linux、macOS 或 Windows 版本，把 `intent` 放到 `PATH` 中。工具已内置 Z3。
 
-> 本页介绍的是主干上的功能。最新发布版是 0.5.0，还没有 `intent explore`、`intent replay`、目录之间的 `intent diff`、
-> `intent symbols` 里的状态机与产品信息，以及 `unexercised` 状态；要用这些功能，请先[从源码构建](#源码构建与贡献)。
-
 把下面的内容存为 `delivery.intent`。金额用整数表示，单位是元。券的门槛和减免金额都为 0，表示不用券。
 
 ```intent

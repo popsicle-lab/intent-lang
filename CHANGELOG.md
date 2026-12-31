@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
 Breaking: `intent.acceptance_report`, `intent.diff` and `intent.impact` are at `schema_version` 2.
 Acceptance runs can fail that passed before: a clause whose condition never held is `unexercised`
 instead of `passed`, and the added scenarios find defects the old ones could not.
