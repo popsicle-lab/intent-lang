@@ -259,6 +259,8 @@ intent accept run <file>.intent --expect fail
 被测接口要先存在，占位写成什么也不做、正常返回（Python `pass`、Go `return nil`、Rust `Ok(())`），
 不要抛异常、`panic`、`todo!()`：那样没有观察到任何行为。接口不存在时 Go、Rust 编译失败（退出码 2）。
 只关心几条目标子句时，看它们的 `failure.origin` 是不是 `violation`，不看退出码。
+报告的子句没有 `failure` 这个键，说明是旧版 `intent` 写的，它把测试出错也记成违反：
+换新版重跑，不要拿它当红灯证据。
 
 **5. 人工项**
 

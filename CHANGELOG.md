@@ -11,6 +11,12 @@ Acceptance reports stay at `schema_version` 2, but a clause is `failed` only whe
 was seen to break it. `--expect fail` no longer accepts tests that fail for another reason: a stub has
 to do nothing, not panic.
 
+Upgrading: a red step proven with 0.6.0 or earlier does not show why its tests failed; run it again.
+Readers of the report take `failed` for a violation only with `failure.origin: violation`, and can be
+changed first, as they still read old reports. Hand-written results gain `origin` only after
+the new `intent` is in place: older ones refuse the field. Order and details: "从 0.6.0 升级" in
+`docs/protocol/artifacts.md`.
+
 ### Added
 
 - `failure` in every clause and source of `intent.acceptance_report`: `origin` (`violation`, `error`,
