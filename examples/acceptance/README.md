@@ -80,6 +80,19 @@ RETENTION_DEMO_BUGGY=1 intent accept run retention.intent
 条件在所有场景里都没成立过的规则报 `unexercised`，strict 门禁不通过：
 补一个让条件成立的 `example`；报告说条件不可能成立时，是需求写错了。
 
+## 失败的不一定是实现
+
+测试没造好数据、实现崩溃、状态读不出来，都会让测试失败，但都没有观察到错误的行为。
+报告只把观察到的违反记为 `failed`，其余是 `blocked`，`failure.stage` 说明错在哪一步。
+[一条子句的各种失败](../../docs/protocol/samples/README.md)有现成的例子，三种语言都有：
+
+```sh
+cd docs/protocol/samples/acceptance/origin          # 从仓库根目录
+SEATS_DEMO=wrong intent accept run seats.intent       # 多扣一个座位：Reserve/taken 违反
+SEATS_DEMO=construct intent accept run seats.intent   # 造数据漏了字段：没有结论
+SEATS_DEMO=noop intent accept run seats.intent --expect fail   # 红灯一步：占位实现什么也不做
+```
+
 ## 同时验收三份实现
 
 装齐三个工具链后，可以重复传入 `--binding`，把三份实现的结果合并到同一份报告中。此时要显式列出 Python 绑定。

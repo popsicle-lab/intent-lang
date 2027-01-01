@@ -1,0 +1,10 @@
+{
+  "kind": "intent.external_coverage",
+  "source": "by-hand",
+  "results": [
+    { "clause": "Reserve/taken", "test": "test_last_seat", "status": "failed", "detail": "KeyError: 'sold'" },
+    { "clause": "Reserve/open", "test": "test_closed_show", "status": "failed", "origin": "violation", "detail": "a closed show was sold" },
+    { "clause": "Reserve/enough", "test": "test_too_many", "status": "failed", "origin": "error", "stage": "setup", "detail": "the browser did not start" },
+    { "clause": "Reserve/counted", "test": "test_counted", "status": "passed" }
+  ]
+}

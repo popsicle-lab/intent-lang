@@ -9,12 +9,12 @@ use intent_lang_syntax::ast::BinOp;
 
 use super::{
     call_expr, canonical_dir, indent, init_expr, quote, read_expr, replay_call, replay_read,
-    violation, CaseCx, Lang, RunError, RunRequest, OBSERVED_ENV,
+    shown_location, CaseCx, Lang, RunError, RunRequest, RECORD_ENV, REJECTED_VALID,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{Case, Expect, GenError, GenRequest, Lit, TExpr, Untranslatable, ValueTy};
 use crate::replay::{Read, ReplayPlan, Var};
-use crate::report::{parse_junit, Outcome, TestResult};
+use crate::report::{parse_junit, Outcome, Stage, TestResult};
 
 pub(crate) struct Python;
 
@@ -100,11 +100,32 @@ fn snapshot(cx: &CaseCx, var: &str) -> Vec<String> {
     out
 }
 
+fn at(name: &str, stage: Stage) -> String {
+    format!(
+        "intent_record(\"at\", {}, \"{}\")",
+        quote(name),
+        stage.as_str()
+    )
+}
+
+fn violated(name: &str, clause_id: &str, message: &str) -> String {
+    format!(
+        "intent_violated({}, {}, {})",
+        quote(name),
+        quote(clause_id),
+        quote(message)
+    )
+}
+
 /// The test function `name`: `lines`, then the fixture around `body`.
-fn function(b: &Binding, name: &str, mut lines: Vec<String>, body: Vec<String>) -> String {
+fn function(b: &Binding, name: &str, mut lines: Vec<String>, mut body: Vec<String>) -> String {
+    // Only reached when everything before went well, so a teardown after a
+    // failure does not take the blame for it.
+    body.push(at(name, Stage::Teardown));
     match &b.fixture {
         None => lines.extend(body),
         Some(f) => {
+            lines.push(at(name, Stage::Setup));
             lines.push(format!("world = {}", f.setup));
             match &f.teardown {
                 None => lines.extend(body),
@@ -131,6 +152,37 @@ fn function(b: &Binding, name: &str, mut lines: Vec<String>, body: Vec<String>) 
     }
 }
 
+/// The call; `intent_rejected` says whether it was rejected, where the binding
+/// tells what that looks like. Any other error leaves the test.
+fn call_lines(call: &str, signal: Option<&RejectSignal>) -> Result<Vec<String>, Untranslatable> {
+    Ok(match signal {
+        None => vec![call.to_string()],
+        Some(RejectSignal::Raises { error_type }) => vec![
+            "intent_rejected = False".to_string(),
+            "try:".to_string(),
+            format!("    {call}"),
+            format!("except {error_type}:"),
+            "    intent_rejected = True".to_string(),
+        ],
+        Some(RejectSignal::ReturnsError { pattern }) => {
+            let result = BTreeMap::from([("result", "intent_result".to_string())]);
+            vec![
+                format!("intent_result = {call}"),
+                format!(
+                    "intent_rejected = bool({})",
+                    fill_template(pattern, &result)
+                ),
+            ]
+        }
+        Some(other) => {
+            return Err(Untranslatable::new(format!(
+                "reject_signal of the `{}` adapter",
+                other.adapter()
+            )))
+        }
+    })
+}
+
 impl Lang for Python {
     fn test_name(&self, base: &str) -> String {
         format!("test_{base}")
@@ -142,20 +194,27 @@ impl Lang for Python {
 
     fn render_case(&self, cx: &CaseCx, name: &str, case: &Case) -> Result<String, Untranslatable> {
         let b = cx.binding;
-        let mut body = Vec::new();
+        let mut body = vec![at(name, Stage::Construct)];
         for init in &case.inits {
             let value = init_expr(b, &init.value, &|l| lit(b, l))?;
             body.push(format!("{} = {value}", ident(init.param)));
         }
+        body.push(at(name, Stage::ReadBefore));
         body.extend(snapshot(cx, "pre"));
-        let call = call_expr(cx, &ident);
+        body.push(at(name, Stage::Call));
+        body.extend(call_lines(&call_expr(cx, &ident), cx.op.reject.as_ref())?);
         match &case.expect {
             Expect::Apply(checks) => {
-                body.push(call);
+                if cx.op.reject.is_some() {
+                    body.push("if intent_rejected:".to_string());
+                    body.push(format!("    intent_record(\"rejected\", {})", quote(name)));
+                }
+                body.push(at(name, Stage::ReadAfter));
                 body.extend(snapshot(cx, "post"));
+                body.push(at(name, Stage::Check));
                 for o in &case.observations {
                     body.push(format!(
-                        "intent_observe({}, {}, {}, {})",
+                        "intent_record(\"held\", {}, {}, {}, int(bool({})))",
                         quote(name),
                         quote(&o.clause_id),
                         o.branch,
@@ -166,38 +225,34 @@ impl Lang for Python {
                     body.push(format!(
                         "assert {}, {}",
                         expr(b, &c.expr)?,
-                        violation(&c.clause_id, &c.message)
+                        violated(name, &c.clause_id, &c.message)
                     ));
                 }
-            }
-            Expect::Reject { clause_id, signal } => {
-                match signal {
-                    RejectSignal::Raises { error_type } => {
-                        body.push(format!("with pytest.raises({error_type}):"));
-                        body.push(format!("    {call}"));
-                    }
-                    RejectSignal::ReturnsError { pattern } => {
-                        body.push(format!("result = {call}"));
-                        let check = fill_template(
-                            pattern,
-                            &BTreeMap::from([("result", "result".to_string())]),
-                        );
-                        body.push(format!(
-                            "assert {check}, {}",
-                            violation(clause_id, "operation must signal rejection")
-                        ));
-                    }
-                    other => {
-                        return Err(Untranslatable::new(format!(
-                            "reject_signal of the `{}` adapter",
-                            other.adapter()
-                        )))
-                    }
+                if cx.op.reject.is_some() {
+                    body.push("if intent_rejected:".to_string());
+                    body.push(format!("    {}", at(name, Stage::Call)));
+                    body.push(format!("    pytest.fail({})", quote(REJECTED_VALID)));
                 }
+            }
+            Expect::Reject { clause_id } => {
+                body.push(format!(
+                    "assert intent_rejected, {}",
+                    violated(
+                        name,
+                        clause_id,
+                        "operation must be rejected, but it went through"
+                    )
+                ));
+                body.push(at(name, Stage::ReadAfter));
                 body.extend(snapshot(cx, "post"));
+                body.push(at(name, Stage::Check));
                 body.push(format!(
                     "assert post == pre, {}",
-                    violation(clause_id, "rejected operation must leave state unchanged")
+                    violated(
+                        name,
+                        clause_id,
+                        "rejected operation must leave state unchanged"
+                    )
                 ));
             }
         }
@@ -254,6 +309,7 @@ impl Lang for Python {
         };
         let mut body = vars(&plan.objects)?;
         body.extend(reads(0, &plan.reads)?);
+        body.push("intent_record(\"start\")".to_string());
         for s in &plan.steps {
             body.push(format!("# {}. {}", s.n, s.comment));
             body.extend(vars(&s.vars)?);
@@ -329,31 +385,29 @@ impl Lang for Python {
             "import pytest\nimport {}\n\n",
             req.binding.meta.target
         ));
-        if cases.contains("intent_observe(") {
-            out.push_str(&format!(
-                "def intent_observe(test, clause, branch, held):\n    \
-                 # Whether a rule's condition held; `intent accept run` reads it.\n    \
-                 import os\n    \
-                 path = os.environ.get({})\n    \
-                 if path:\n        \
-                 with open(path, \"a\", encoding=\"utf-8\") as f:\n            \
-                 f.write(f\"{{test}}\\t{{clause}}\\t{{branch}}\\t{{int(bool(held))}}\\n\")\n\n\n",
-                quote(OBSERVED_ENV)
-            ));
+        out.push_str(&format!(
+            "def intent_record(*fields):\n    \
+             # What happened; `intent` reads it instead of guessing from messages.\n    \
+             import os\n    \
+             path = os.environ.get({})\n    \
+             if path:\n        \
+             line = \"\\t\".join(str(x).replace(\"\\n\", \"\\\\n\") for x in fields)\n        \
+             with open(path, \"a\", encoding=\"utf-8\") as f:\n            \
+             f.write(line + \"\\n\")\n\n\n",
+            quote(RECORD_ENV)
+        ));
+        if cases.contains("intent_violated(") {
+            out.push_str(
+                "def intent_violated(test, clause, message):\n    \
+                 intent_record(\"violated\", test, clause, message)\n    \
+                 return f\"clause {clause} violated: {message}\"\n\n\n",
+            );
         }
-        if cases.contains("intent_record(") {
-            out.push_str(&format!(
-                "def intent_record(*fields):\n    \
-                 # What the replay saw; `intent replay` reads it.\n    \
-                 import os\n    \
-                 path = os.environ.get({})\n    \
-                 if path:\n        \
-                 with open(path, \"a\", encoding=\"utf-8\") as f:\n            \
-                 f.write(\"\\t\".join(str(x).replace(\"\\n\", \"\\\\n\") for x in fields) + \"\\n\")\n\n\n\
-                 def intent_variant(value, variants):\n    \
+        if cases.contains("intent_variant(") {
+            out.push_str(
+                "def intent_variant(value, variants):\n    \
                  return next((n for n, v in variants if v == value), repr(value))\n\n\n",
-                quote(OBSERVED_ENV)
-            ));
+            );
         }
         out.push_str(cases);
         Ok(out)
@@ -379,7 +433,7 @@ impl Lang for Python {
             .arg("-p")
             .arg("no:cacheprovider")
             .current_dir(&out_dir)
-            .env(OBSERVED_ENV, run.observed)
+            .env(RECORD_ENV, run.record)
             // Two files written within a second look alike to the cache.
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .output()
@@ -408,7 +462,7 @@ impl Lang for Python {
             .into_iter()
             .map(|c| TestResult {
                 name: c.name,
-                observed: Vec::new(),
+                location: last_location(&c.trace).map(|l| shown_location(&out_dir, l)),
                 failure: match c.outcome {
                     Outcome::Passed => None,
                     // Same message as the other adapters report.
@@ -418,7 +472,19 @@ impl Lang for Python {
                     }),
                     Outcome::Skipped => Some("test skipped".to_string()),
                 },
+                ..TestResult::default()
             })
             .collect())
     }
+}
+
+/// The `<file>:<line>` of the last frame in a pytest traceback, whose lines
+/// read `<file>:<line>: <error>`.
+fn last_location(trace: &str) -> Option<&str> {
+    trace.lines().rev().find_map(|l| {
+        let (at, _) = l.split_once(": ")?;
+        let (file, line) = at.rsplit_once(':')?;
+        (file.ends_with(".py") && !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()))
+            .then_some(at)
+    })
 }

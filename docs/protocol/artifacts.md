@@ -1322,8 +1322,8 @@
   "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.5.0",
-    "commit": "4442fa2"
+    "version": "0.7.0",
+    "commit": "658bce1"
   },
   "file": "examples/acceptance/retention/retention.intent",
   "sources": [
@@ -1350,6 +1350,7 @@
       "id": "Reclaim/due",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -1366,6 +1367,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -1394,6 +1396,7 @@
     "skipped": 0,
     "manual_pending": 0,
     "tests_run": 4,
+    "tests_errored": 0,
     "conditions": {
       "clauses": 4,
       "clauses_unexercised": 0,
@@ -1419,18 +1422,50 @@
 
 `sources[]` 列出结果的来源。`kind: binding` 是一份绑定：`adapter`、`tests_run`，以及 `machine_clauses`（生成了测试的子句数）与 `manual_items`（人工项数），两者之比就是该适配器能机器检查的比例。`kind: external` 是一份外部覆盖：`format`（`junit` | `json`）、`results`（带子句标签的结果数）、`untagged`（JUnit 里没有子句标签、被忽略的用例数）。
 
-`clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源失败即 `failed`；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `unexercised`、`blocked`、`skipped`、`manual-pending`。`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
+`clauses[].sources[]` 是每个来源对这条子句的结论（`source`、`status`、`scenarios`，失败时有 `failure`、`detail`、`scenario`，人工项与阻塞有 `reason`）；`clauses[].status` 是合并结果：任一来源看到违反即 `failed`；否则任一来源的测试出了错（`blocked` 且 `failure` 非空）即 `blocked`，别的来源通过也盖不住它；否则任一来源通过即 `passed`（一份绑定里是人工项、另一份里机器通过，算已覆盖）；否则依次是 `unexercised`、`blocked`（更早的断言先失败）、`skipped`、`manual-pending`。`failure`、`detail`、`scenario`、`reason` 取自决定合并结果的第一个来源。
 
 `scenarios` 是求值过这条子句的场景数；`exercised` 是其中子句的条件成立的场景数，没有条件的子句等于 `scenarios`。条件不成立时 `A ==> B` 自动为真，这样的场景什么也没检查到。条件用到操作之后的值时，由测试在运行中记录成没成立。没有场景确定成立、又有场景没留下记录时 `exercised` 为 `null`，状态仍按场景结果给出，`gap` 为 `condition-unknown`，`summary.conditions.clauses_undetermined` 计数。外部覆盖的用例一律算行使过。
 
 | `clauses[].status` | 含义 | 算作通过 |
 |---|---|---|
 | `passed` | 行使这条子句的所有场景都通过 | 是 |
-| `failed` | 至少一个场景失败（`detail`、`scenario` 定位） | — |
+| `failed` | 至少一个场景里看到实现违反了它（`failure.origin` 为 `violation`；`detail`、`scenario` 定位） | — |
 | `unexercised` | 场景都通过，但子句的条件在其中从没成立过，等于没有检查（`reason` 写明是缺例子，还是需求本身让条件不可能成立） | 否 |
-| `blocked` | 从未被求值（同一测试里更早的断言先失败了），或只在条件不成立的场景里求值过，绝不显示为通过 | 否 |
+| `blocked` | 没有结论，绝不显示为通过：该检查它的测试自己出了错（`failure` 非空），或从未被求值（同一测试里更早的断言先失败了），或只在条件不成立的场景里求值过 | 否 |
 | `skipped` | 只有被跳过的外部用例声称覆盖它 | 否 |
 | `manual-pending` | 不能机器检查，进人工清单 | 否 |
+
+`failure` 说明测试为什么没通过（`clauses[]` 与 `sources[]` 都有，没有失败时为 `null`）：
+
+```text
+"failure": {
+  "origin": "error",
+  "stage": "construct",
+  "test": "test_Reserve__happy",
+  "message": "KeyError: 'sold'",
+  "location": "docs/protocol/samples/acceptance/origin/seats_demo.py:37"
+}
+```
+
+| `origin` | 含义 | 子句的 `status` / `gap` |
+|---|---|---|
+| `violation` | 操作执行了，观察到的结果违反子句：该拒绝的没有拒绝、拒绝了但状态变了、读回来的值不对 | `failed` / `violated` |
+| `error` | 测试自己出了错，没有检查到子句 | `blocked` / `errored`；测试没有执行时是 `not-run`，`stage` 为 `null` |
+| `unknown` | 测试失败了，但没有说明是上面哪一种 | `blocked` / `unattributed` |
+
+`stage` 是测试当时走到哪一步，三个适配器相同：
+
+| `stage` | 在做什么 | 出错时先查 |
+|---|---|---|
+| `setup`、`teardown` | 夹具的 `setup`、`teardown` | 环境、夹具 |
+| `construct` | 造初始数据（`types.*.construct`） | 绑定、装配代码 |
+| `read-before`、`read-after` | 操作之前、之后读状态（`state.*.read`） | 绑定、装配代码 |
+| `call` | 调用操作（`ops.*.call`） | `origin` 为 `error`：实现崩溃，或返回了没有声明为拒绝的错误；为 `violation`：该拒绝的没有拒绝 |
+| `check` | 在读回来的值上计算子句 | `violation`：实现；`error`：读回来的值类型不对 |
+
+`location` 是抛出错误的位置 `<文件>:<行>`（Rust 还有列），相对当前目录，在当前目录之外时只有文件名；违反与返回的错误没有这一项，为 `null`。归因依据是测试运行时自己留下的记录，不看退出码，也不看异常的文字。合法的输入被拒绝时，照样读出操作之后的状态来检查：状态没有变成规定的样子，就是相应 `ensure` 的违反，`reason` 说明请求被拒绝了；状态恰好都满足时，是 `call` 阶段的 `error`。
+
+**红灯只认 `violation`。** 下游要证明“实现之前目标子句确实不成立”，条件是 `schema_version` 为 `2`、`status` 为 `failed`、`gap` 为 `violated`，并且 `failure.origin` 为 `violation`。四项缺一不可；读到不认识的取值按“不是红灯”处理。没有报告、退出码非零、报告里只有别的子句失败，都不是这条子句的红灯。
 
 `clauses[].condition.branches[]`（只有带条件的子句有）是条件成立的每一种方式：`exercised` 是求值过、且只有这一种方式成立的场景数（需求不允许单独成立时，成立就算）；`status` 为：
 
@@ -1448,7 +1483,9 @@
 
 | `gap` | 含义 | 出路 |
 |---|---|---|
-| `violated` | 实现违反了它 | 修实现 |
+| `violated` | 观察到实现违反了它 | 修实现 |
+| `errored` | 该检查它的测试自己出了错 | 看 `failure.stage` |
+| `unattributed` | 外部用例失败了，没说明是不是违反了它 | 让用例写明（见下） |
 | `no-binding` | 绑定里没有这个操作 | 写 `ops` |
 | `manual-by-decision` | 绑定用 `[manual.X]` 留给人工 | 人工确认 |
 | `not-observable` | 绑定读不到子句用到的状态，或没写拒绝长什么样 | 补 `state` / `reject_signal` |
@@ -1467,11 +1504,22 @@
 
 特殊 ID：`<Intent>/frame`（frame 断言）、`<Intent>/example[i]`（例子期望）。
 
-门禁：`strict` 下 `failed`、`manual_pending`、`skipped` 或 `unexercised` 大于 0 时 `verdict` 为 `fail`、退出码 1；`lenient` 下只看 `failed`，有待定项时 `verdict` 为 `pass-with-pending`。
+门禁：默认 `strict`。`failed`、`blocked` 或 `summary.tests_errored`（自己出错或没有执行的生成测试数，`gate.errored_tests` 列出它们，只在非空时出现）大于 0 时，两种模式的 `verdict` 都是 `fail`、退出码 1。此外 `strict` 下 `manual_pending`、`skipped` 或 `unexercised` 大于 0 也是 `fail`，`lenient` 下是 `pass-with-pending`。
 
-`--expect fail`（`gate.expect: fail`）用于先写测试、后实现的规约流程：测试在实现之前生成，此刻应当全部失败。至少跑了一个生成的测试、且没有一个通过时 `verdict` 为 `pass`；否则为 `fail`，`gate.unexpected_passes` 列出已经通过的测试（`<绑定名>:<测试名>`，只在非空时出现）。外部覆盖与人工项不参与这一判定，子句的 `status` 照常如实报告。被测接口要先存在（Go、Rust 下用 `panic` / `todo!()` 占位），编译失败属于基础设施错误。基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求类型检查失败）退出码 2。
+`--expect fail`（`gate.expect: fail`）用于先写测试、后实现的规约流程：测试在实现之前生成，此刻应当全部看到违反。至少有一个生成的测试、且每一个都看到子句被违反时 `verdict` 为 `pass`；否则为 `fail`，`gate.unexpected_passes` 列出已经通过的测试（`<绑定名>:<测试名>`，只在非空时出现），`gate.errored_tests` 列出自己出错的测试。外部覆盖与人工项不参与这一判定，子句的 `status` 照常如实报告。被测接口要先存在，占位写成什么也不做、正常返回（Python `pass`、Go `return nil`、Rust `Ok(())`）；抛异常、`panic`、`todo!()` 的占位什么行为也没有表现出来，不算红灯。“什么也不做”本来就满足的子句（例如“被钉住的不删”）在占位上就会通过，列在 `unexpected_passes` 里：要接受这种情况，不看退出码，逐条子句判断目标子句是不是红灯。
+
+基础设施错误（测试运行器缺失或编译失败、绑定非法、外部覆盖的标签悬挂、需求加载或类型检查失败）退出码 2，`--format json` 时 stdout 是一个 `intent.error`。此时没有报告：`<目录>/acceptance_report.json` 在开始时就删掉了，不会留下上一次的。
 
 **从 `schema_version` 1 升级**：`status` 多一个取值 `unexercised`，此前这些子句是 `passed`；`summary` 多 `unexercised` 与 `conditions`；`clauses[]` 与 `sources[]` 多 `exercised`。
+
+**从 0.6.0 升级**：0.6.0 及更早的报告没有 `failure`。那时任何没通过的测试都记成 `failed` / `violated`，包括测试准备出错，所以它们的 `failed` 来源不明：可以照旧当作门禁没有通过，不能当作红灯，需要时用新版重跑。有没有 `failure` 这个键就能分辨（新版没有失败时也写成 `null`）。`schema_version` 仍是 `2`：字段只增不减，只读旧字段的下游不会把出错误认成违反，因为它们现在是早已有的 `blocked`。`schema_version` 为 `1` 的报告同样不能当作红灯；更高的版本不认识就拒绝。
+
+下游按这个次序升级：
+
+1. 先让读报告的一侧按上面的四项条件判断红灯，并把没有 `failure` 的报告当作来源不明。新旧报告都读得了，可以先合并；
+2. 换成写 `failure` 的 `intent`（0.7.0 起），连同它的绑定技能一起换：红灯一步的占位从抛异常、`panic`、`todo!()` 改成什么也不做、正常返回；
+3. 再让手写测试的结果带 `origin`、`stage`。0.6.0 及更早的 `intent` 遇到这两个字段会报错，退出码 2；
+4. 用旧版得到的红灯证据重跑，不改写、不追认。重跑前分不出哪些是真的违反。
 
 每份绑定的清单写在 `<目录>/<绑定名>/acceptance_manifest.json`，绑定名取 `meta.name`（没写时是绑定文件名），多份绑定的名字必须不同。
 
@@ -1480,7 +1528,7 @@
 手写测试（模拟、系统场景、浏览器测试）按子句 ID 打标签后，结果并进同一份报告。两种输入：
 
 - JUnit XML（`.xml`）：用例的 `<property name="intent" value="<子句 ID>"/>` 声明它覆盖的子句，可以有多个。pytest 用 `record_property("intent", "<子句 ID>")`；Playwright 的 JUnit reporter 会把 `type` 为 `intent` 的 annotation 写成这样的 property。没有标签的用例只计数。
-- JSON（`.json`），格式如下；`source` 可省略，省略时用文件名；`status` 是 `passed` | `failed` | `skipped`，`detail` 是失败原因。
+- JSON（`.json`），格式如下；`source` 可省略，省略时用文件名；`status` 是 `passed` | `failed` | `skipped`，`detail` 是失败原因，`origin`、`stage` 说明失败的性质（取值同上，可省略）。
 
 ```text
 {
@@ -1488,10 +1536,15 @@
   "source": "e2e",
   "results": [
     { "clause": "TransferSafe/debit", "test": "test_transfer_end_to_end", "status": "passed" },
-    { "clause": "TransferSafe/funds", "test": "test_overdraft", "status": "failed", "detail": "accepted an overdraft" }
+    { "clause": "TransferSafe/funds", "test": "test_overdraft", "status": "failed", "origin": "violation", "detail": "accepted an overdraft" }
   ]
 }
 ```
+
+手写测试失败，不说明子句被违反：可能是数据没造好，也可能是同一个用例里别的断言。用例自己要说明，否则这条子句是 `blocked` / `unattributed`，门禁不通过，但不算违反：
+
+- JUnit：断言之前写 `<property name="intent.violated" value="<子句 ID>"/>`（pytest 里在判断出违反时 `record_property("intent.violated", "<子句 ID>")`，再让断言失败）。用例失败时，这条子句是违反，用例标的其它子句是 `blocked`。runner 报成 `<error>` 的用例是 `error`。
+- JSON：`"origin": "violation"`，或 `"error"`（可带 `stage`）。
 
 标签必须是需求里存在的 ID（子句 ID、`<Intent>/frame`、`<Intent>/example[i]`）。指向不存在的子句的标签是 `B0008` 错误：`accept check --coverage` 报出它，`accept run` 在生成任何测试之前以退出码 2 停下。
 
@@ -1753,7 +1806,7 @@
 | `reproduced` | 实现走完轨迹，规则被违反；`violated_at` 是第几步之后 |
 | `not-reproduced` | 实现走完轨迹，规则成立。只说明这条轨迹上没有问题 |
 | `unsupported` | 绑定执行不了或读不到需要的状态，`reason` 写明缺什么。例如轨迹里有断线，绑定却没有 `[environment]` |
-| `error` | 实现中途抛出了不是拒绝信号的错误，没有走完 |
+| `error` | 没有走完：初始数据没造好（`reason` 以 `the replay could not be set up` 开头），或实现中途抛出了不是拒绝信号的错误。不说明规则被违反 |
 
 | 字段 | 说明 |
 |---|---|
@@ -1830,7 +1883,7 @@ reconnect = "demo.mend({channel})"
 
 ## `intent.error`
 
-**来源**：`--format json` 下，除 `check` 以外的命令在加载、解析或解析导入失败时输出到 stdout（`check` 把这类失败写进 `intent.check_report` 的文件诊断）。
+**来源**：`--format json` 下，除 `check` 以外的命令在加载、解析或解析导入失败时，以及 `accept run`、`accept gen` 没有得到结果时，输出到 stdout（`check` 把这类失败写进 `intent.check_report` 的文件诊断）。
 
 ```json
 {
@@ -1871,4 +1924,4 @@ reconnect = "demo.mend({channel})"
 | `replay` | 全部轨迹走完，规则都成立 | 实现违反了规则 | 有轨迹执行不了或判断不了、轨迹已过期、文件无法加载 |
 | `accept check` | 绑定与需求一致 | 有错误级发现 | 绑定文件读不了 |
 | `accept gen` | 生成成功 | 文件无法加载 | 类型检查错误、绑定非法或 `accept check` 有错误 |
-| `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误 |
+| `accept run` | 门禁通过 | 门禁不通过 | 基础设施错误、文件无法加载 |

@@ -397,10 +397,11 @@ impl std::error::Error for ReplayError {}
 struct Recorded {
     outcomes: BTreeMap<usize, Result<Outcome, String>>,
     values: BTreeMap<usize, BTreeMap<String, String>>,
+    started: bool,
     ended: bool,
 }
 
-/// Lines `outcome<TAB>n<TAB>text`, `value<TAB>n<TAB>path<TAB>text`, `end`.
+/// Lines `start` (everything is set up), `outcome<TAB>n<TAB>text`, `value<TAB>n<TAB>path<TAB>text`, `end`.
 fn parse_record(text: &str) -> Recorded {
     let mut out = Recorded::default();
     for line in text.lines() {
@@ -418,6 +419,7 @@ fn parse_record(text: &str) -> Recorded {
                 let step = out.values.entry(n.parse().unwrap_or(0)).or_default();
                 step.insert(path.to_string(), value.to_string());
             }
+            ["start"] => out.started = true,
             ["end"] => out.ended = true,
             _ => {}
         }
@@ -596,7 +598,11 @@ fn judge_record(
     }
     if let Some((step, why)) = stopped {
         report.verdict = Verdict::Error;
-        report.reason = Some(format!("the implementation stopped at step {step}: {why}"));
+        report.reason = Some(if record.started {
+            format!("the implementation stopped at step {step}: {why}")
+        } else {
+            format!("the replay could not be set up: {why}")
+        });
         return;
     }
     if !record.ended {

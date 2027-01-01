@@ -18,7 +18,7 @@ use crate::codegen::{
     slug, Case, GenError, GenRequest, InitValue, Lit, Manifest, StatePath, Untranslatable,
 };
 use crate::replay::ReplayPlan;
-use crate::report::{Observed, TestResult};
+use crate::report::{Observed, Stage, TestResult, Violation};
 
 /// What a case renderer may read besides the case itself.
 pub(crate) struct CaseCx<'a> {
@@ -59,8 +59,8 @@ pub(crate) fn lang(adapter: Adapter) -> &'static dyn Lang {
 pub(crate) struct RunRequest<'a> {
     pub test_file: &'a Path,
     pub out_dir: &'a Path,
-    /// Value of [`OBSERVED_ENV`] for the run.
-    pub observed: &'a Path,
+    /// Value of [`RECORD_ENV`] for the run.
+    pub record: &'a Path,
     pub test_names: Vec<&'a str>,
 }
 
@@ -114,47 +114,113 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
-/// Names the file generated tests append their observations to, one
-/// `test<TAB>clause<TAB>branch<TAB>1|0` per line. Unset when a developer runs
-/// the generated tests directly; then nothing is recorded.
-pub(crate) const OBSERVED_ENV: &str = "INTENT_ACCEPT_OBSERVED";
+/// Names the file generated tests append their record to. Unset when a
+/// developer runs the generated tests directly; then nothing is recorded.
+///
+/// One tab-separated line per event, the test's name second:
+///
+/// - `at <test> <stage>`: the test enters a [`Stage`];
+/// - `violated <test> <clause> <message>`: the check of a clause failed;
+/// - `rejected <test>`: an input every `require` allows was rejected;
+/// - `held <test> <clause> <branch> 1|0`: whether a condition held;
+/// - `panic <test> <file>:<line>`: where a panic came from (Go).
+pub(crate) const RECORD_ENV: &str = "INTENT_ACCEPT_RECORD";
+
+/// Messages of generated tests that are no broken clause.
+pub(crate) const UNDECLARED_ERROR: &str =
+    "operation returned an error that is not the declared rejection";
+pub(crate) const REJECTED_VALID: &str = "operation rejected an input every require allows";
 
 /// Run the tests `manifest` lists, with the runner of its adapter. Test
 /// failures are results; `Err` means no trustworthy result exists.
 pub fn run_tests(manifest: &Manifest, out_dir: &Path) -> Result<Vec<TestResult>, RunError> {
     let test_file = PathBuf::from(&manifest.test_file);
-    let observed = out_dir
+    let record = out_dir
         .canonicalize()
         .map_err(|source| RunError::Resolve {
             path: out_dir.to_path_buf(),
             source,
         })?
-        .join("observed.tsv");
+        .join("record.tsv");
     // Left over from an earlier run; there may be none.
-    let _ = std::fs::remove_file(&observed);
+    let _ = std::fs::remove_file(&record);
     let mut results = lang(manifest.adapter).run(&RunRequest {
         test_file: &test_file,
         out_dir,
-        observed: &observed,
+        record: &record,
         test_names: manifest.tests.iter().map(|t| t.name.as_str()).collect(),
     })?;
-    let text = std::fs::read_to_string(&observed).unwrap_or_default();
-    for line in text.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        let [test, clause, branch, held] = fields[..] else {
-            continue;
-        };
-        let (Some(r), Ok(branch)) = (results.iter_mut().find(|r| r.name == test), branch.parse())
-        else {
-            continue;
-        };
-        r.observed.push(Observed {
-            clause_id: clause.to_string(),
-            branch,
-            held: held == "1",
-        });
-    }
+    let text = std::fs::read_to_string(&record).unwrap_or_default();
+    add_record(manifest, &text, &mut results);
     Ok(results)
+}
+
+fn add_record(manifest: &Manifest, text: &str, results: &mut Vec<TestResult>) {
+    for line in text.lines() {
+        let fields: Vec<&str> = line.splitn(4, '\t').collect();
+        let [event, test, ref rest @ ..] = fields[..] else {
+            continue;
+        };
+        if !manifest.tests.iter().any(|t| t.name == test) {
+            continue;
+        }
+        let i = results.iter().position(|r| r.name == test);
+        let i = i.unwrap_or_else(|| {
+            // It began, and the runner has no result for it.
+            results.push(TestResult {
+                name: test.to_string(),
+                failure: Some("the test process ended before the test did".to_string()),
+                ..TestResult::default()
+            });
+            results.len() - 1
+        });
+        let r = &mut results[i];
+        match (event, rest) {
+            ("at", [stage]) => r.stage = Stage::parse(stage),
+            ("violated", [clause, message]) if r.violated.is_none() => {
+                r.violated = Some(Violation {
+                    clause_id: clause.to_string(),
+                    message: message.to_string(),
+                });
+            }
+            ("rejected", []) => r.rejected = true,
+            ("panic", [at]) => r.location = Some(shown_location(Path::new("."), at)),
+            ("held", [clause, held]) => {
+                if let Some((Ok(branch), held)) =
+                    held.split_once('\t').map(|(b, h)| (b.parse(), h == "1"))
+                {
+                    r.observed.push(Observed {
+                        clause_id: clause.to_string(),
+                        branch,
+                        held,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `<path>:<line>` as the runner printed it, relative to `base`, for a report:
+/// relative to the working directory, or only the file name outside of it.
+pub(crate) fn shown_location(base: &Path, location: &str) -> String {
+    // The first `:` before a digit ends the path; a drive letter's does not.
+    let bytes = location.as_bytes();
+    let end = (1..bytes.len().saturating_sub(1))
+        .find(|i| bytes[*i] == b':' && bytes[i + 1].is_ascii_digit())
+        .unwrap_or(location.len());
+    let (path, line) = location.split_at(end);
+    let path = Path::new(path);
+    let cwd = Path::new(".").canonicalize().unwrap_or_default();
+    let shown = match base.join(path).canonicalize() {
+        Ok(full) => match full.strip_prefix(&cwd) {
+            Ok(inside) => inside.to_path_buf(),
+            Err(_) => PathBuf::from(full.file_name().unwrap_or_default()),
+        },
+        Err(_) if path.is_relative() => path.to_path_buf(),
+        Err(_) => PathBuf::from(path.file_name().unwrap_or_default()),
+    };
+    format!("{}{line}", shown.to_string_lossy().replace('\\', "/"))
 }
 
 /// Run the generated replay: what it recorded, and how the test failed.
@@ -175,7 +241,7 @@ pub(crate) fn run_replay(
     let results = lang.run(&RunRequest {
         test_file,
         out_dir,
-        observed: &record,
+        record: &record,
         test_names: vec![name],
     })?;
     let failure = results.into_iter().find_map(|r| r.failure);
@@ -230,12 +296,6 @@ pub(crate) fn quote(s: &str) -> String {
     }
     out.push('"');
     out
-}
-
-/// The message of a failed assertion; `report` attributes failures by
-/// finding `clause <id>` in it.
-pub(crate) fn violation(clause_id: &str, message: &str) -> String {
-    quote(&format!("clause {clause_id} violated: {message}"))
 }
 
 /// `transfer.intent.bind.toml` → `transfer_intent`: names the generated

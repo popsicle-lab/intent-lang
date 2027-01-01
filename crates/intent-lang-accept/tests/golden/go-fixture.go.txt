@@ -8,6 +8,10 @@ package bank
 
 import (
 	"errors"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -20,302 +24,496 @@ func intentAcceptIte_transfer_intent[T any](c bool, a, b T) T {
 	return b
 }
 
+// intentAcceptRecord_transfer_intent writes down what happened; `intent accept run` reads
+// it instead of guessing from messages.
+func intentAcceptRecord_transfer_intent(fields ...string) {
+	path := os.Getenv("INTENT_ACCEPT_RECORD")
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(strings.ReplaceAll(strings.Join(fields, "\t"), "\n", "\\n") + "\n")
+}
+
+func intentAcceptViolated_transfer_intent(t *testing.T, test, clause, message string) {
+	t.Helper()
+	intentAcceptRecord_transfer_intent("violated", test, clause, message)
+	t.Fatalf("clause %s violated: %s", clause, message)
+}
+
+func intentAcceptPanic_transfer_intent(t *testing.T, test string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for more := true; more; {
+		var f runtime.Frame
+		f, more = frames.Next()
+		if !strings.HasPrefix(f.Function, "runtime.") {
+			intentAcceptRecord_transfer_intent("panic", test, f.File+":"+strconv.Itoa(f.Line))
+			break
+		}
+	}
+	t.Errorf("panic: %v", r)
+}
+
 func TestAccept_TransferSafe__example_0_____(t *testing.T) {
 	// example: 工资转账 (D5 — author-picked business values)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__example_0_____")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__example_0_____")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "construct")
 	sender := world.Account("x", 1000, true)
 	_ = sender
 	receiver := world.Account("x", 50, true)
 	_ = receiver
 	amount := int64(300)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
-	if err := world.Transfer(sender, receiver, amount); err != nil {
-		t.Fatal("operation returned an error for a valid input:", err)
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "call")
+	err := world.Transfer(sender, receiver, amount)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("rejected", "TestAccept_TransferSafe__example_0_____")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "check")
 	if !(post_sender_balance == 700) {
-		t.Fatal("clause TransferSafe/example[0] violated: expected sender.balance' == 700")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected sender.balance' == 700")
 	}
 	if !(post_receiver_balance == 350) {
-		t.Fatal("clause TransferSafe/example[0] violated: expected receiver.balance' == 350")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected receiver.balance' == 350")
 	}
 	if !(post_sender_balance == (pre_sender_balance - amount)) {
-		t.Fatal("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_0_____", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
 	}
 	if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-		t.Fatal("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_0_____", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
 	}
 	if !(post_sender_balance >= 0) {
-		t.Fatal("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_0_____", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "call")
+		t.Fatal("operation rejected an input every require allows:", err)
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_0_____", "teardown")
 }
 
 func TestAccept_TransferSafe__example_1_________(t *testing.T) {
 	// example: 全额转出（边界） (D5 — author-picked business values)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__example_1_________")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__example_1_________")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "construct")
 	sender := world.Account("x", 42, true)
 	_ = sender
 	receiver := world.Account("x", 0, true)
 	_ = receiver
 	amount := int64(42)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
-	if err := world.Transfer(sender, receiver, amount); err != nil {
-		t.Fatal("operation returned an error for a valid input:", err)
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "call")
+	err := world.Transfer(sender, receiver, amount)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("rejected", "TestAccept_TransferSafe__example_1_________")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "check")
 	if !(post_sender_balance == 0) {
-		t.Fatal("clause TransferSafe/example[1] violated: expected sender.balance' == 0")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected sender.balance' == 0")
 	}
 	if !(post_receiver_balance == 42) {
-		t.Fatal("clause TransferSafe/example[1] violated: expected receiver.balance' == 42")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected receiver.balance' == 42")
 	}
 	if !(post_sender_balance == (pre_sender_balance - amount)) {
-		t.Fatal("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_1_________", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
 	}
 	if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-		t.Fatal("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_1_________", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
 	}
 	if !(post_sender_balance >= 0) {
-		t.Fatal("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__example_1_________", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "call")
+		t.Fatal("operation rejected an input every require allows:", err)
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__example_1_________", "teardown")
 }
 
 func TestAccept_TransferSafe__happy(t *testing.T) {
 	// scenario: happy (Z3 witness)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__happy")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__happy")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "construct")
 	sender := world.Account("", 1, true)
 	_ = sender
 	receiver := world.Account("", 0, true)
 	_ = receiver
 	amount := int64(1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
-	if err := world.Transfer(sender, receiver, amount); err != nil {
-		t.Fatal("operation returned an error for a valid input:", err)
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "call")
+	err := world.Transfer(sender, receiver, amount)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("rejected", "TestAccept_TransferSafe__happy")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "check")
 	if !(post_sender_balance == (pre_sender_balance - amount)) {
-		t.Fatal("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__happy", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
 	}
 	if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-		t.Fatal("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__happy", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
 	}
 	if !(post_sender_balance >= 0) {
-		t.Fatal("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__happy", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "call")
+		t.Fatal("operation rejected an input every require allows:", err)
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__happy", "teardown")
 }
 
 func TestAccept_TransferSafe__violates_TransferSafe_positive(t *testing.T) {
 	// scenario: violates TransferSafe/positive — expect reject + state unchanged (D3)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "construct")
 	sender := world.Account("x", 0, true)
 	_ = sender
 	receiver := world.Account("x", 0, true)
 	_ = receiver
 	amount := int64(0)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "call")
 	err := world.Transfer(sender, receiver, amount)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatal("clause TransferSafe/positive violated: operation must return an error matching ErrRejected, got:", err)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if !intentRejected {
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "operation must be rejected, but it went through")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "check")
 	if post_sender_balance != pre_sender_balance {
-		t.Fatal("clause TransferSafe/positive violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "rejected operation must leave state unchanged")
 	}
 	if post_receiver_balance != pre_receiver_balance {
-		t.Fatal("clause TransferSafe/positive violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "rejected operation must leave state unchanged")
 	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive", "teardown")
 }
 
 func TestAccept_TransferSafe__violates_TransferSafe_positive_case_2(t *testing.T) {
 	// scenario: violates TransferSafe/positive case 2 — expect reject + state unchanged (D3)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "construct")
 	sender := world.Account("x", 0, true)
 	_ = sender
 	receiver := world.Account("x", 0, true)
 	_ = receiver
 	amount := int64(-1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "call")
 	err := world.Transfer(sender, receiver, amount)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatal("clause TransferSafe/positive violated: operation must return an error matching ErrRejected, got:", err)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if !intentRejected {
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "operation must be rejected, but it went through")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "check")
 	if post_sender_balance != pre_sender_balance {
-		t.Fatal("clause TransferSafe/positive violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "rejected operation must leave state unchanged")
 	}
 	if post_receiver_balance != pre_receiver_balance {
-		t.Fatal("clause TransferSafe/positive violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "rejected operation must leave state unchanged")
 	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_positive_case_2", "teardown")
 }
 
 func TestAccept_TransferSafe__violates_TransferSafe_funds(t *testing.T) {
 	// scenario: violates TransferSafe/funds — expect reject + state unchanged (D3)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_funds")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_funds")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "construct")
 	sender := world.Account("x", 0, true)
 	_ = sender
 	receiver := world.Account("x", 0, true)
 	_ = receiver
 	amount := int64(1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "call")
 	err := world.Transfer(sender, receiver, amount)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatal("clause TransferSafe/funds violated: operation must return an error matching ErrRejected, got:", err)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if !intentRejected {
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "operation must be rejected, but it went through")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "check")
 	if post_sender_balance != pre_sender_balance {
-		t.Fatal("clause TransferSafe/funds violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "rejected operation must leave state unchanged")
 	}
 	if post_receiver_balance != pre_receiver_balance {
-		t.Fatal("clause TransferSafe/funds violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "rejected operation must leave state unchanged")
 	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_funds", "teardown")
 }
 
 func TestAccept_TransferSafe__violates_TransferSafe_active(t *testing.T) {
 	// scenario: violates TransferSafe/active — expect reject + state unchanged (D3)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "construct")
 	sender := world.Account("x", 1, false)
 	_ = sender
 	receiver := world.Account("x", 0, true)
 	_ = receiver
 	amount := int64(1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "call")
 	err := world.Transfer(sender, receiver, amount)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatal("clause TransferSafe/active violated: operation must return an error matching ErrRejected, got:", err)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if !intentRejected {
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "operation must be rejected, but it went through")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "check")
 	if post_sender_balance != pre_sender_balance {
-		t.Fatal("clause TransferSafe/active violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "rejected operation must leave state unchanged")
 	}
 	if post_receiver_balance != pre_receiver_balance {
-		t.Fatal("clause TransferSafe/active violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "rejected operation must leave state unchanged")
 	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active", "teardown")
 }
 
 func TestAccept_TransferSafe__violates_TransferSafe_active_case_2(t *testing.T) {
 	// scenario: violates TransferSafe/active case 2 — expect reject + state unchanged (D3)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active_case_2")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active_case_2")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "construct")
 	sender := world.Account("x", 1, true)
 	_ = sender
 	receiver := world.Account("x", 0, false)
 	_ = receiver
 	amount := int64(1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "call")
 	err := world.Transfer(sender, receiver, amount)
-	if !errors.Is(err, ErrRejected) {
-		t.Fatal("clause TransferSafe/active violated: operation must return an error matching ErrRejected, got:", err)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if !intentRejected {
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "operation must be rejected, but it went through")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "check")
 	if post_sender_balance != pre_sender_balance {
-		t.Fatal("clause TransferSafe/active violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "rejected operation must leave state unchanged")
 	}
 	if post_receiver_balance != pre_receiver_balance {
-		t.Fatal("clause TransferSafe/active violated: rejected operation must leave state unchanged")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "rejected operation must leave state unchanged")
 	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__violates_TransferSafe_active_case_2", "teardown")
 }
 
 func TestAccept_TransferSafe__boundary_TransferSafe_funds(t *testing.T) {
 	// scenario: boundary TransferSafe/funds (Z3 witness)
+	defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__boundary_TransferSafe_funds")
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "setup")
 	world := newWorld(t)
 	_ = world
-	t.Cleanup(func() { world.Close() })
+	t.Cleanup(func() {
+		defer intentAcceptPanic_transfer_intent(t, "TestAccept_TransferSafe__boundary_TransferSafe_funds")
+		world.Close()
+	})
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "construct")
 	sender := world.Account("", 1, true)
 	_ = sender
 	receiver := world.Account("", 0, true)
 	_ = receiver
 	amount := int64(1)
 	_ = amount
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "read-before")
 	pre_sender_balance := int64(sender.Balance)
 	_ = pre_sender_balance
 	pre_receiver_balance := int64(receiver.Balance)
 	_ = pre_receiver_balance
-	if err := world.Transfer(sender, receiver, amount); err != nil {
-		t.Fatal("operation returned an error for a valid input:", err)
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "call")
+	err := world.Transfer(sender, receiver, amount)
+	intentRejected := errors.Is(err, ErrRejected)
+	if err != nil && !intentRejected {
+		t.Fatal("operation returned an error that is not the declared rejection:", err)
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("rejected", "TestAccept_TransferSafe__boundary_TransferSafe_funds")
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "read-after")
 	post_sender_balance := int64(sender.Balance)
 	_ = post_sender_balance
 	post_receiver_balance := int64(receiver.Balance)
 	_ = post_receiver_balance
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "check")
 	if !(post_sender_balance == (pre_sender_balance - amount)) {
-		t.Fatal("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
 	}
 	if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-		t.Fatal("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
 	}
 	if !(post_sender_balance >= 0) {
-		t.Fatal("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)")
+		intentAcceptViolated_transfer_intent(t, "TestAccept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
 	}
+	if intentRejected {
+		intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "call")
+		t.Fatal("operation rejected an input every require allows:", err)
+	}
+	intentAcceptRecord_transfer_intent("at", "TestAccept_TransferSafe__boundary_TransferSafe_funds", "teardown")
 }
 

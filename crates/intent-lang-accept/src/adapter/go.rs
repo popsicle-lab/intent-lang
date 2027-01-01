@@ -15,15 +15,15 @@ use serde::Deserialize;
 
 use super::{
     binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, replay_call,
-    replay_read, snapshot_var, target_dir, violation, CaseCx, Lang, RunError, RunRequest,
-    OBSERVED_ENV,
+    replay_read, snapshot_var, target_dir, CaseCx, Lang, RunError, RunRequest, RECORD_ENV,
+    REJECTED_VALID, UNDECLARED_ERROR,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{
     Case, Expect, GenError, GenRequest, InitValue, Lit, TExpr, Untranslatable, ValueTy,
 };
 use crate::replay::{Read, ReplayPlan, Var};
-use crate::report::TestResult;
+use crate::report::{Stage, TestResult};
 
 pub(crate) struct Go;
 
@@ -88,9 +88,36 @@ fn record_name(stem: &str) -> String {
     format!("intentReplayRecord_{stem}")
 }
 
-/// Like [`ite_name`].
-fn observe_name(stem: &str) -> String {
-    format!("intentAcceptObserve_{stem}")
+/// The helpers of an acceptance test file and the test they speak for; named
+/// like [`ite_name`].
+struct Recorder<'a> {
+    stem: &'a str,
+    test: &'a str,
+}
+
+impl Recorder<'_> {
+    fn record(&self, event: &str, fields: &str) -> String {
+        format!(
+            "intentAcceptRecord_{}(\"{event}\", {}{fields})",
+            self.stem,
+            quote(self.test)
+        )
+    }
+
+    fn at(&self, stage: Stage) -> String {
+        self.record("at", &format!(", \"{}\"", stage.as_str()))
+    }
+
+    /// Ends the test.
+    fn violated(&self, clause_id: &str, message: &str) -> String {
+        format!(
+            "intentAcceptViolated_{}(t, {}, {}, {})",
+            self.stem,
+            quote(self.test),
+            quote(clause_id),
+            quote(message)
+        )
+    }
 }
 
 fn expr(binding: &Binding, ite: &str, e: &TExpr) -> Result<String, Untranslatable> {
@@ -142,14 +169,18 @@ fn snapshot(cx: &CaseCx, prefix: &str) -> Vec<String> {
     out
 }
 
-fn fixture(b: &Binding) -> Vec<String> {
+/// `guard` runs first in the teardown.
+fn fixture(b: &Binding, guard: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(f) = &b.fixture {
         lines.push(format!("world := {}", f.setup));
         lines.push("_ = world".to_string());
         if let Some(teardown) = &f.teardown {
             let td = fill_template(teardown, &BTreeMap::from([("world", "world".to_string())]));
-            lines.push(format!("t.Cleanup(func() {{ {td} }})"));
+            lines.push("t.Cleanup(func() {".to_string());
+            lines.extend(guard.map(|g| format!("\t{g}")));
+            lines.push(format!("\t{td}"));
+            lines.push("})".to_string());
         }
     }
     lines
@@ -169,9 +200,19 @@ impl Lang for Go {
 
     fn render_case(&self, cx: &CaseCx, name: &str, case: &Case) -> Result<String, Untranslatable> {
         let b = cx.binding;
-        let ite = ite_name(&binding_stem(Path::new(&b.meta.intent_file)));
-        let mut lines = vec![format!("// {}", case.comment)];
-        lines.extend(fixture(b));
+        let stem = binding_stem(Path::new(&b.meta.intent_file));
+        let ite = ite_name(&stem);
+        let r = Recorder {
+            stem: &stem,
+            test: name,
+        };
+        let guard = format!("defer intentAcceptPanic_{stem}(t, {})", quote(name));
+        let mut lines = vec![format!("// {}", case.comment), guard.clone()];
+        if b.fixture.is_some() {
+            lines.push(r.at(Stage::Setup));
+        }
+        lines.extend(fixture(b, Some(&guard)));
+        lines.push(r.at(Stage::Construct));
         for init in &case.inits {
             let value = init_expr(b, &init.value, &|l| lit(b, l))?;
             let var = ident(init.param);
@@ -181,58 +222,79 @@ impl Lang for Go {
             });
             lines.push(format!("_ = {var}"));
         }
+        lines.push(r.at(Stage::ReadBefore));
         lines.extend(snapshot(cx, "pre"));
+        lines.push(r.at(Stage::Call));
         let call = call_expr(cx, &ident);
+        let undeclared = |lines: &mut Vec<String>, target: &str| {
+            lines.push(format!("intentRejected := errors.Is(err, {target})"));
+            lines.push("if err != nil && !intentRejected {".to_string());
+            lines.push(format!(
+                "\tt.Fatal({}, err)",
+                quote(&format!("{UNDECLARED_ERROR}:"))
+            ));
+            lines.push("}".to_string());
+        };
         match &case.expect {
             Expect::Apply(checks) => {
-                if matches!(cx.op.reject, Some(RejectSignal::ErrorsIs { .. })) {
-                    lines.push(format!("if err := {call}; err != nil {{"));
-                    lines.push(
-                        "\tt.Fatal(\"operation returned an error for a valid input:\", err)"
-                            .to_string(),
-                    );
-                    lines.push("}".to_string());
-                } else {
-                    lines.push(call);
-                }
+                let rejects = match &cx.op.reject {
+                    Some(RejectSignal::ErrorsIs { target }) => {
+                        lines.push(format!("err := {call}"));
+                        undeclared(&mut lines, target);
+                        lines.push("if intentRejected {".to_string());
+                        lines.push(format!("\t{}", r.record("rejected", "")));
+                        lines.push("}".to_string());
+                        true
+                    }
+                    _ => {
+                        lines.push(call);
+                        false
+                    }
+                };
+                lines.push(r.at(Stage::ReadAfter));
                 lines.extend(snapshot(cx, "post"));
+                lines.push(r.at(Stage::Check));
                 for o in &case.observations {
-                    lines.push(format!(
-                        "{}({}, {}, {}, {})",
-                        observe_name(&binding_stem(Path::new(&b.meta.intent_file))),
-                        quote(name),
+                    let fields = format!(
+                        ", {}, \"{}\", {ite}({}, \"1\", \"0\")",
                         quote(&o.clause_id),
                         o.branch,
                         expr(b, &ite, &o.expr)?
-                    ));
+                    );
+                    lines.push(r.record("held", &fields));
                 }
                 for c in checks {
                     lines.push(format!("if !{} {{", expr(b, &ite, &c.expr)?));
+                    lines.push(format!("\t{}", r.violated(&c.clause_id, &c.message)));
+                    lines.push("}".to_string());
+                }
+                if rejects {
+                    lines.push("if intentRejected {".to_string());
+                    lines.push(format!("\t{}", r.at(Stage::Call)));
                     lines.push(format!(
-                        "\tt.Fatal({})",
-                        violation(&c.clause_id, &c.message)
+                        "\tt.Fatal({}, err)",
+                        quote(&format!("{REJECTED_VALID}:"))
                     ));
                     lines.push("}".to_string());
                 }
             }
-            Expect::Reject { clause_id, signal } => {
-                let RejectSignal::ErrorsIs { target } = signal else {
-                    return Err(Untranslatable::new(format!(
-                        "reject_signal of the `{}` adapter",
-                        signal.adapter()
-                    )));
+            Expect::Reject { clause_id } => {
+                let Some(RejectSignal::ErrorsIs { target }) = &cx.op.reject else {
+                    return Err(Untranslatable::new(
+                        "reject_signal of another adapter".to_string(),
+                    ));
                 };
                 lines.push(format!("err := {call}"));
-                lines.push(format!("if !errors.Is(err, {target}) {{"));
+                undeclared(&mut lines, target);
+                lines.push("if !intentRejected {".to_string());
                 lines.push(format!(
-                    "\tt.Fatal({}, err)",
-                    violation(
-                        clause_id,
-                        &format!("operation must return an error matching {target}, got:")
-                    )
+                    "\t{}",
+                    r.violated(clause_id, "operation must be rejected, but it went through")
                 ));
                 lines.push("}".to_string());
+                lines.push(r.at(Stage::ReadAfter));
                 lines.extend(snapshot(cx, "post"));
+                lines.push(r.at(Stage::Check));
                 for p in cx.paths {
                     lines.push(format!(
                         "if {} != {} {{",
@@ -240,13 +302,14 @@ impl Lang for Go {
                         snapshot_var("pre", &p.path)
                     ));
                     lines.push(format!(
-                        "\tt.Fatal({})",
-                        violation(clause_id, "rejected operation must leave state unchanged")
+                        "\t{}",
+                        r.violated(clause_id, "rejected operation must leave state unchanged")
                     ));
                     lines.push("}".to_string());
                 }
             }
         }
+        lines.push(r.at(Stage::Teardown));
         Ok(format!(
             "func {name}(t *testing.T) {{\n{}}}\n\n",
             indent(&lines, 1, "\t")
@@ -303,9 +366,10 @@ impl Lang for Go {
             }
             Ok(out)
         };
-        let mut lines = fixture(b);
+        let mut lines = fixture(b, None);
         lines.extend(vars(&plan.objects)?);
         lines.extend(reads(0, &plan.reads)?);
+        lines.push(format!("{record}(\"start\")"));
         for s in &plan.steps {
             let outcome = |what: &str| format!("{record}(\"outcome\", \"{}\", {what})", s.n);
             lines.push(format!("// {}. {}", s.n, s.comment));
@@ -367,30 +431,13 @@ impl Lang for Go {
                  \tdefer f.Close()\n\
                  \tline := strings.ReplaceAll(strings.Join(fields, \"\\t\"), \"\\n\", \"\\\\n\")\n\
                  \tf.WriteString(line + \"\\n\")\n}}\n\n{cases}",
-                quote(OBSERVED_ENV)
+                quote(RECORD_ENV)
             ));
         }
-        let (ite, observe) = (ite_name(&stem), observe_name(&stem));
-        let (imports, observe) = if cases.contains(&observe) {
-            (
-                "\t\"errors\"\n\t\"fmt\"\n\t\"os\"\n\t\"testing\"\n",
-                format!(
-                    "// {observe} records whether a rule's condition held; `intent accept run`\n\
-                     // reads it.\n\
-                     func {observe}(test, clause string, branch int, held bool) {{\n\
-                     \tpath := os.Getenv({})\n\
-                     \tif path == \"\" {{\n\t\treturn\n\t}}\n\
-                     \tf, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)\n\
-                     \tif err != nil {{\n\t\treturn\n\t}}\n\
-                     \tdefer f.Close()\n\
-                     \tn := 0\n\tif held {{\n\t\tn = 1\n\t}}\n\
-                     \tfmt.Fprintf(f, \"%s\\t%s\\t%d\\t%d\\n\", test, clause, branch, n)\n}}\n\n",
-                    quote(OBSERVED_ENV)
-                ),
-            )
-        } else {
-            ("\t\"errors\"\n\t\"testing\"\n", String::new())
-        };
+        let ite = ite_name(&stem);
+        let helpers = GO_HELPERS
+            .replace("STEM", &stem)
+            .replace("ENV", &quote(RECORD_ENV));
         Ok(format!(
             "// Code generated by `intent accept gen`. DO NOT EDIT.\n\
              // Source:  {}\n\
@@ -398,10 +445,10 @@ impl Lang for Go {
              // Assertions are mechanical translations of requirement clauses;\n\
              // each failure message carries the stable clause ID it checks.\n\n\
              package {package}\n\n\
-             import (\n{imports})\n\n\
+             import (\n\t\"errors\"\n\t\"os\"\n\t\"runtime\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n)\n\n\
              var _ = errors.Is\n\n\
              func {ite}[T any](c bool, a, b T) T {{\n\tif c {{\n\t\treturn a\n\t}}\n\treturn b\n}}\n\n\
-             {observe}{cases}",
+             {helpers}{cases}",
             req.intent_file.display(),
             req.binding_file.display()
         ))
@@ -416,7 +463,7 @@ impl Lang for Go {
         let output = Command::new("go")
             .args(["test", "-json", "-count=1", "-run", &pattern, "."])
             .current_dir(dir)
-            .env(OBSERVED_ENV, run.observed)
+            .env(RECORD_ENV, run.record)
             .output()
             .map_err(|source| RunError::Spawn {
                 program: "go",
@@ -434,6 +481,48 @@ impl Lang for Go {
         Ok(results)
     }
 }
+
+/// A panic ends its own test only, so the others still get their results.
+const GO_HELPERS: &str = r#"// intentAcceptRecord_STEM writes down what happened; `intent accept run` reads
+// it instead of guessing from messages.
+func intentAcceptRecord_STEM(fields ...string) {
+	path := os.Getenv(ENV)
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(strings.ReplaceAll(strings.Join(fields, "\t"), "\n", "\\n") + "\n")
+}
+
+func intentAcceptViolated_STEM(t *testing.T, test, clause, message string) {
+	t.Helper()
+	intentAcceptRecord_STEM("violated", test, clause, message)
+	t.Fatalf("clause %s violated: %s", clause, message)
+}
+
+func intentAcceptPanic_STEM(t *testing.T, test string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for more := true; more; {
+		var f runtime.Frame
+		f, more = frames.Next()
+		if !strings.HasPrefix(f.Function, "runtime.") {
+			intentAcceptRecord_STEM("panic", test, f.File+":"+strconv.Itoa(f.Line))
+			break
+		}
+	}
+	t.Errorf("panic: %v", r)
+}
+
+"#;
 
 /// The `package` clause of the first non-test `.go` file in `dir`, by
 /// file name.
@@ -489,8 +578,7 @@ pub(crate) fn parse_go_test_json(stdout: &str) -> Vec<TestResult> {
                 .extend(ev.output.map(|o| o.trim().to_string())),
             "pass" => results.push(TestResult {
                 name: test,
-                failure: None,
-                observed: Vec::new(),
+                ..TestResult::default()
             }),
             "fail" | "skip" => {
                 let lines = outputs.remove(&test).unwrap_or_default();
@@ -499,6 +587,10 @@ pub(crate) fn parse_go_test_json(stdout: &str) -> Vec<TestResult> {
                     .filter_map(|l| strip_location(l))
                     .find(|m| m.starts_with("clause "))
                     .or_else(|| lines.iter().find_map(|l| strip_location(l)))
+                    .or_else(|| {
+                        let panic = lines.iter().find(|l| l.starts_with("panic: "));
+                        panic.map(String::as_str)
+                    })
                     .map_or_else(
                         || {
                             format!(
@@ -515,7 +607,7 @@ pub(crate) fn parse_go_test_json(stdout: &str) -> Vec<TestResult> {
                 results.push(TestResult {
                     name: test,
                     failure: Some(failure),
-                    observed: Vec::new(),
+                    ..TestResult::default()
                 });
             }
             _ => {}

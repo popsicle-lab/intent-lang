@@ -14,15 +14,15 @@ use intent_lang_syntax::ast::BinOp;
 
 use super::{
     binding_stem, call_expr, enum_from_binding, indent, init_expr, quote, read_expr, replay_call,
-    replay_read, snapshot_var, target_dir, violation, CaseCx, Lang, RunError, RunRequest,
-    OBSERVED_ENV,
+    replay_read, shown_location, snapshot_var, target_dir, CaseCx, Lang, RunError, RunRequest,
+    RECORD_ENV, REJECTED_VALID, UNDECLARED_ERROR,
 };
 use crate::binding::{fill_template, Binding, RejectSignal};
 use crate::codegen::{
     Case, Expect, GenError, GenRequest, InitValue, Lit, TExpr, Untranslatable, ValueTy,
 };
 use crate::replay::{Read, ReplayPlan, Var};
-use crate::report::TestResult;
+use crate::report::{Stage, TestResult};
 
 pub(crate) struct Rust;
 
@@ -108,13 +108,47 @@ fn fail(message: String) -> String {
     format!("return Err(String::from({message}));")
 }
 
+fn at(name: &str, stage: Stage) -> String {
+    format!(
+        "intent_record(&[\"at\", {}, \"{}\"]);",
+        quote(name),
+        stage.as_str()
+    )
+}
+
+fn violated(name: &str, clause_id: &str, message: &str) -> String {
+    format!(
+        "return Err(intent_violated({}, {}, {}));",
+        quote(name),
+        quote(clause_id),
+        quote(message)
+    )
+}
+
+/// The call; `intent_rejected` says whether it was rejected. Any other error
+/// leaves the test.
+fn call_lines(call: &str, pattern: &str) -> Vec<String> {
+    vec![
+        "let intent_rejected = {".to_string(),
+        format!("    let result = {call};"),
+        format!("    let rejected = matches!(result, Err({pattern}));"),
+        "    if !rejected && result.is_err() {".to_string(),
+        format!("        {}", fail(quote(UNDECLARED_ERROR))),
+        "    }".to_string(),
+        "    rejected".to_string(),
+        "};".to_string(),
+    ]
+}
+
 /// The test function `name`: `lines`, then the fixture around `body`, which
 /// may leave early with `return Err(message)`.
 fn function(b: &Binding, name: &str, mut lines: Vec<String>, mut body: Vec<String>) -> String {
+    body.push(at(name, Stage::Teardown));
     body.push("Ok(())".to_string());
 
     let is_async = b.fixture.as_ref().is_some_and(|f| f.is_async);
     if let Some(f) = &b.fixture {
+        lines.push(at(name, Stage::Setup));
         lines.push(format!("let mut world = {};", f.setup));
     }
     if is_async {
@@ -156,7 +190,7 @@ impl Lang for Rust {
 
     fn render_case(&self, cx: &CaseCx, name: &str, case: &Case) -> Result<String, Untranslatable> {
         let b = cx.binding;
-        let mut body = Vec::new();
+        let mut body = vec![at(name, Stage::Construct)];
         for init in &case.inits {
             let value = init_expr(b, &init.value, &|l| lit(b, l))?;
             let var = ident(init.param);
@@ -165,24 +199,34 @@ impl Lang for Rust {
                 _ => format!("let mut {var} = {value};"),
             });
         }
+        body.push(at(name, Stage::ReadBefore));
         body.extend(snapshot(cx, "pre"));
+        body.push(at(name, Stage::Call));
         let call = call_expr(cx, &ident);
         match &case.expect {
             Expect::Apply(checks) => {
-                if matches!(cx.op.reject, Some(RejectSignal::Err { .. })) {
-                    body.push(format!("if ({call}).is_err() {{"));
-                    body.push(format!(
-                        "    {}",
-                        fail(quote("operation returned Err for a valid input"))
-                    ));
-                    body.push("}".to_string());
-                } else {
-                    body.push(format!("{call};"));
-                }
+                let rejects = match &cx.op.reject {
+                    Some(RejectSignal::Err { pattern }) => {
+                        body.extend(call_lines(&call, pattern));
+                        body.push("if intent_rejected {".to_string());
+                        body.push(format!(
+                            "    intent_record(&[\"rejected\", {}]);",
+                            quote(name)
+                        ));
+                        body.push("}".to_string());
+                        true
+                    }
+                    _ => {
+                        body.push(format!("{call};"));
+                        false
+                    }
+                };
+                body.push(at(name, Stage::ReadAfter));
                 body.extend(snapshot(cx, "post"));
+                body.push(at(name, Stage::Check));
                 for o in &case.observations {
                     body.push(format!(
-                        "intent_observe({}, {}, {}, {});",
+                        "intent_record(&[\"held\", {}, {}, \"{}\", if {} {{ \"1\" }} else {{ \"0\" }}]);",
                         quote(name),
                         quote(&o.clause_id),
                         o.branch,
@@ -191,28 +235,36 @@ impl Lang for Rust {
                 }
                 for c in checks {
                     body.push(format!("if !{} {{", expr(b, &c.expr)?));
-                    body.push(format!("    {}", fail(violation(&c.clause_id, &c.message))));
+                    body.push(format!("    {}", violated(name, &c.clause_id, &c.message)));
+                    body.push("}".to_string());
+                }
+                if rejects {
+                    body.push("if intent_rejected {".to_string());
+                    body.push(format!("    {}", at(name, Stage::Call)));
+                    body.push(format!("    {}", fail(quote(REJECTED_VALID))));
                     body.push("}".to_string());
                 }
             }
-            Expect::Reject { clause_id, signal } => {
-                let RejectSignal::Err { pattern } = signal else {
-                    return Err(Untranslatable::new(format!(
-                        "reject_signal of the `{}` adapter",
-                        signal.adapter()
-                    )));
+            Expect::Reject { clause_id } => {
+                let Some(RejectSignal::Err { pattern }) = &cx.op.reject else {
+                    return Err(Untranslatable::new(
+                        "reject_signal of another adapter".to_string(),
+                    ));
                 };
-                body.push(format!("let result = {call};"));
-                body.push(format!("if !matches!(result, Err({pattern})) {{"));
+                body.extend(call_lines(&call, pattern));
+                body.push("if !intent_rejected {".to_string());
                 body.push(format!(
                     "    {}",
-                    fail(violation(
+                    violated(
+                        name,
                         clause_id,
-                        &format!("operation must return Err({pattern})")
-                    ))
+                        "operation must be rejected, but it went through"
+                    )
                 ));
                 body.push("}".to_string());
+                body.push(at(name, Stage::ReadAfter));
                 body.extend(snapshot(cx, "post"));
+                body.push(at(name, Stage::Check));
                 for p in cx.paths {
                     body.push(format!(
                         "if {} != {} {{",
@@ -221,10 +273,11 @@ impl Lang for Rust {
                     ));
                     body.push(format!(
                         "    {}",
-                        fail(violation(
+                        violated(
+                            name,
                             clause_id,
                             "rejected operation must leave state unchanged"
-                        ))
+                        )
                     ));
                     body.push("}".to_string());
                 }
@@ -289,6 +342,7 @@ impl Lang for Rust {
         };
         let mut body = vars(&plan.objects)?;
         body.extend(reads(0, &plan.reads)?);
+        body.push("intent_record(&[\"start\"]);".to_string());
         for s in &plan.steps {
             let outcome = |what: &str| {
                 format!(
@@ -334,34 +388,25 @@ impl Lang for Rust {
     }
 
     fn file(&self, req: &GenRequest, cases: &str) -> Result<String, GenError> {
-        let observe = if cases.contains("intent_observe(") {
-            format!(
-                "/// Records whether a rule's condition held; `intent accept run` reads it.\n\
-                 fn intent_observe(test: &str, clause: &str, branch: usize, held: bool) {{\n    \
-                 use std::io::Write;\n    \
-                 let Some(path) = std::env::var_os({}) else {{ return }};\n    \
-                 let file = std::fs::OpenOptions::new().create(true).append(true).open(path);\n    \
-                 if let Ok(mut f) = file {{\n        \
-                 let _ = f.write_all(format!(\"{{test}}\\t{{clause}}\\t{{branch}}\\t{{}}\\n\", held as u8).as_bytes());\n    \
-                 }}\n}}\n\n",
-                quote(OBSERVED_ENV)
-            )
-        } else if cases.contains("intent_record(") {
-            format!(
-                "/// What the replay saw; `intent replay` reads it.\n\
-                 fn intent_record(fields: &[&str]) {{\n    \
-                 use std::io::Write;\n    \
-                 let Some(path) = std::env::var_os({}) else {{ return }};\n    \
-                 let file = std::fs::OpenOptions::new().create(true).append(true).open(path);\n    \
-                 if let Ok(mut f) = file {{\n        \
-                 let line = fields.join(\"\\t\").replace('\\n', \"\\\\n\");\n        \
-                 let _ = f.write_all((line + \"\\n\").as_bytes());\n    \
-                 }}\n}}\n\n",
-                quote(OBSERVED_ENV)
-            )
-        } else {
-            String::new()
-        };
+        let mut helpers = format!(
+            "/// What happened; `intent` reads it instead of guessing from messages.\n\
+             fn intent_record(fields: &[&str]) {{\n    \
+             use std::io::Write;\n    \
+             let Some(path) = std::env::var_os({}) else {{ return }};\n    \
+             let file = std::fs::OpenOptions::new().create(true).append(true).open(path);\n    \
+             if let Ok(mut f) = file {{\n        \
+             let line = fields.join(\"\\t\").replace('\\n', \"\\\\n\");\n        \
+             let _ = f.write_all((line + \"\\n\").as_bytes());\n    \
+             }}\n}}\n\n",
+            quote(RECORD_ENV)
+        );
+        if cases.contains("intent_violated(") {
+            helpers.push_str(
+                "fn intent_violated(test: &str, clause: &str, message: &str) -> String {\n    \
+                 intent_record(&[\"violated\", test, clause, message]);\n    \
+                 format!(\"clause {clause} violated: {message}\")\n}\n\n",
+            );
+        }
         Ok(format!(
             "// Generated by `intent accept gen` - DO NOT EDIT.\n\
              // Source:  {}\n\
@@ -369,7 +414,7 @@ impl Lang for Rust {
              // Assertions are mechanical translations of requirement clauses;\n\
              // each failure message carries the stable clause ID it checks.\n\
              #![allow(unused, non_snake_case, clippy::all)]\n\n\
-             {observe}{cases}",
+             {helpers}{cases}",
             req.intent_file.display(),
             req.binding_file.display()
         ))
@@ -394,7 +439,7 @@ impl Lang for Rust {
             .arg("--")
             .arg("--color")
             .arg("never")
-            .env(OBSERVED_ENV, run.observed)
+            .env(RECORD_ENV, run.record)
             .output()
             .map_err(|source| RunError::Spawn {
                 program: "cargo",
@@ -408,7 +453,11 @@ impl Lang for Rust {
                 output: format!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr)),
             });
         }
-        Ok(parse_libtest(&stdout))
+        let mut results = parse_libtest(&stdout);
+        for r in &mut results {
+            r.location = r.location.take().map(|l| shown_location(crate_dir, &l));
+        }
+        Ok(results)
     }
 }
 
@@ -416,7 +465,7 @@ impl Lang for Rust {
 /// the panic message of each failure from its `---- <name> stdout ----`
 /// section.
 pub(crate) fn parse_libtest(stdout: &str) -> Vec<TestResult> {
-    let mut messages: BTreeMap<&str, String> = BTreeMap::new();
+    let mut messages: BTreeMap<&str, (String, Option<String>)> = BTreeMap::new();
     let mut lines = stdout.lines().peekable();
     while let Some(line) = lines.next() {
         let Some(name) = line
@@ -445,28 +494,34 @@ pub(crate) fn parse_libtest(stdout: &str) -> Vec<TestResult> {
             .find(|l| l.starts_with("clause "))
             .or_else(|| after_panic.first())
             .map_or_else(|| "test failed".to_string(), |l| l.to_string());
-        messages.insert(name, message);
+        // The test reports what it noticed itself from one place, which says
+        // nothing about where it went wrong.
+        let location = section
+            .iter()
+            .filter(|_| ![UNDECLARED_ERROR, REJECTED_VALID].contains(&message.as_str()))
+            .find_map(|l| l.split_once("panicked at "))
+            .map(|(_, at)| at.trim_end_matches(':').to_string());
+        messages.insert(name, (message, location));
     }
     stdout
         .lines()
         .filter_map(|l| {
             let rest = l.strip_prefix("test ")?;
             let (name, status) = rest.rsplit_once(" ... ")?;
-            let failure = match status {
-                "ok" => None,
-                "FAILED" => Some(
-                    messages
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| "test failed".to_string()),
-                ),
-                "ignored" => Some("test ignored".to_string()),
+            let (failure, location) = match status {
+                "ok" => (None, None),
+                "FAILED" => match messages.remove(name) {
+                    Some((message, location)) => (Some(message), location),
+                    None => (Some("test failed".to_string()), None),
+                },
+                "ignored" => (Some("test ignored".to_string()), None),
                 _ => return None,
             };
             Some(TestResult {
                 name: name.to_string(),
                 failure,
-                observed: Vec::new(),
+                location,
+                ..TestResult::default()
             })
         })
         .collect()

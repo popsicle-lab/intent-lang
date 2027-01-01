@@ -8,6 +8,10 @@
 //!   `record_property`, Playwright annotations of type `intent`); untagged
 //!   test cases are counted and otherwise ignored;
 //! - JSON of kind `intent.external_coverage`.
+//!
+//! A failed test does not show by itself that the clause was violated: its
+//! set-up may have broken. The test has to say so, with the JUnit property
+//! `intent.violated` or the JSON field `origin`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -19,7 +23,7 @@ use intent_lang_syntax::ast::{Declaration, Program};
 use serde::{Deserialize, Serialize};
 
 use crate::check::Finding;
-use crate::report::{parse_junit, Outcome};
+use crate::report::{parse_junit, Origin, Outcome, Stage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -33,6 +37,11 @@ pub struct CoverageResult {
     pub clause: String,
     pub test: String,
     pub outcome: Outcome,
+    /// What a failure means; of no interest for other outcomes.
+    pub origin: Origin,
+    pub stage: Option<Stage>,
+    /// The test saw another clause violated first.
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +72,10 @@ struct JsonResult {
     status: JsonStatus,
     #[serde(default)]
     detail: Option<String>,
+    #[serde(default)]
+    origin: Option<Origin>,
+    #[serde(default)]
+    stage: Option<Stage>,
 }
 
 #[derive(Deserialize)]
@@ -143,12 +156,19 @@ pub fn load_coverage(path: &Path) -> Result<ExternalCoverage, CoverageError> {
             let mut results = Vec::new();
             let mut untagged = 0;
             for case in parse_junit(&text) {
-                let tags: Vec<&String> = case
-                    .properties
-                    .iter()
-                    .filter(|(k, _)| k == "intent")
-                    .map(|(_, v)| v)
-                    .collect();
+                let values = |key: &str| -> Vec<&String> {
+                    let of_key = case.properties.iter().filter(|(k, _)| k == key);
+                    of_key.map(|(_, v)| v).collect()
+                };
+                let violated = values("intent.violated");
+                let mut tags = values("intent");
+                tags.extend(
+                    violated
+                        .iter()
+                        .filter(|v| !tags.contains(v))
+                        .copied()
+                        .collect::<Vec<_>>(),
+                );
                 if tags.is_empty() {
                     untagged += 1;
                 }
@@ -156,6 +176,13 @@ pub fn load_coverage(path: &Path) -> Result<ExternalCoverage, CoverageError> {
                     clause: clause.clone(),
                     test: case.name.clone(),
                     outcome: case.outcome.clone(),
+                    origin: match () {
+                        _ if violated.contains(&clause) => Origin::Violation,
+                        _ if case.errored => Origin::Error,
+                        _ => Origin::Unknown,
+                    },
+                    stage: None,
+                    blocked: !violated.is_empty() && !violated.contains(&clause),
                 }));
             }
             Ok(ExternalCoverage {
@@ -188,6 +215,9 @@ pub fn load_coverage(path: &Path) -> Result<ExternalCoverage, CoverageError> {
                     .map(|r| CoverageResult {
                         clause: r.clause,
                         test: r.test,
+                        origin: r.origin.unwrap_or(Origin::Unknown),
+                        stage: r.stage,
+                        blocked: false,
                         outcome: match r.status {
                             JsonStatus::Passed => Outcome::Passed,
                             JsonStatus::Failed => Outcome::Failed(

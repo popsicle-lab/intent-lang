@@ -5,36 +5,71 @@
 // each failure message carries the stable clause ID it checks.
 #![allow(unused, non_snake_case, clippy::all)]
 
+/// What happened; `intent` reads it instead of guessing from messages.
+fn intent_record(fields: &[&str]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("INTENT_ACCEPT_RECORD") else { return };
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut f) = file {
+        let line = fields.join("\t").replace('\n', "\\n");
+        let _ = f.write_all((line + "\n").as_bytes());
+    }
+}
+
+fn intent_violated(test: &str, clause: &str, message: &str) -> String {
+    intent_record(&["violated", test, clause, message]);
+    format!("clause {clause} violated: {message}")
+}
+
 #[tokio::test]
 async fn accept_TransferSafe__example_0_____() {
     // example: 工资转账 (D5 — author-picked business values)
+    intent_record(&["at", "accept_TransferSafe__example_0_____", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "construct"]);
         let mut sender = world.account("x", 1000, true).await;
         let mut receiver = world.account("x", 50, true).await;
         let amount: i64 = 300;
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        if (world.transfer(&mut sender, &mut receiver, amount).await).is_err() {
-            return Err(String::from("operation returned Err for a valid input"));
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if intent_rejected {
+            intent_record(&["rejected", "accept_TransferSafe__example_0_____"]);
         }
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "check"]);
         if !(post_sender_balance == 700) {
-            return Err(String::from("clause TransferSafe/example[0] violated: expected sender.balance' == 700"));
+            return Err(intent_violated("accept_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected sender.balance' == 700"));
         }
         if !(post_receiver_balance == 350) {
-            return Err(String::from("clause TransferSafe/example[0] violated: expected receiver.balance' == 350"));
+            return Err(intent_violated("accept_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected receiver.balance' == 350"));
         }
         if !(post_sender_balance == (pre_sender_balance - amount)) {
-            return Err(String::from("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"));
+            return Err(intent_violated("accept_TransferSafe__example_0_____", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))"));
         }
         if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-            return Err(String::from("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"));
+            return Err(intent_violated("accept_TransferSafe__example_0_____", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))"));
         }
         if !(post_sender_balance >= 0) {
-            return Err(String::from("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"));
+            return Err(intent_violated("accept_TransferSafe__example_0_____", "TransferSafe/no_overdraft", "(sender.balance' >= 0)"));
         }
+        if intent_rejected {
+            intent_record(&["at", "accept_TransferSafe__example_0_____", "call"]);
+            return Err(String::from("operation rejected an input every require allows"));
+        }
+        intent_record(&["at", "accept_TransferSafe__example_0_____", "teardown"]);
         Ok(())
     }
     .await;
@@ -47,33 +82,52 @@ async fn accept_TransferSafe__example_0_____() {
 #[tokio::test]
 async fn accept_TransferSafe__example_1_________() {
     // example: 全额转出（边界） (D5 — author-picked business values)
+    intent_record(&["at", "accept_TransferSafe__example_1_________", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "construct"]);
         let mut sender = world.account("x", 42, true).await;
         let mut receiver = world.account("x", 0, true).await;
         let amount: i64 = 42;
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        if (world.transfer(&mut sender, &mut receiver, amount).await).is_err() {
-            return Err(String::from("operation returned Err for a valid input"));
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if intent_rejected {
+            intent_record(&["rejected", "accept_TransferSafe__example_1_________"]);
         }
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "check"]);
         if !(post_sender_balance == 0) {
-            return Err(String::from("clause TransferSafe/example[1] violated: expected sender.balance' == 0"));
+            return Err(intent_violated("accept_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected sender.balance' == 0"));
         }
         if !(post_receiver_balance == 42) {
-            return Err(String::from("clause TransferSafe/example[1] violated: expected receiver.balance' == 42"));
+            return Err(intent_violated("accept_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected receiver.balance' == 42"));
         }
         if !(post_sender_balance == (pre_sender_balance - amount)) {
-            return Err(String::from("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"));
+            return Err(intent_violated("accept_TransferSafe__example_1_________", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))"));
         }
         if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-            return Err(String::from("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"));
+            return Err(intent_violated("accept_TransferSafe__example_1_________", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))"));
         }
         if !(post_sender_balance >= 0) {
-            return Err(String::from("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"));
+            return Err(intent_violated("accept_TransferSafe__example_1_________", "TransferSafe/no_overdraft", "(sender.balance' >= 0)"));
         }
+        if intent_rejected {
+            intent_record(&["at", "accept_TransferSafe__example_1_________", "call"]);
+            return Err(String::from("operation rejected an input every require allows"));
+        }
+        intent_record(&["at", "accept_TransferSafe__example_1_________", "teardown"]);
         Ok(())
     }
     .await;
@@ -86,27 +140,46 @@ async fn accept_TransferSafe__example_1_________() {
 #[tokio::test]
 async fn accept_TransferSafe__happy() {
     // scenario: happy (Z3 witness)
+    intent_record(&["at", "accept_TransferSafe__happy", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__happy", "construct"]);
         let mut sender = world.account("", 1, true).await;
         let mut receiver = world.account("", 0, true).await;
         let amount: i64 = 1;
+        intent_record(&["at", "accept_TransferSafe__happy", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        if (world.transfer(&mut sender, &mut receiver, amount).await).is_err() {
-            return Err(String::from("operation returned Err for a valid input"));
+        intent_record(&["at", "accept_TransferSafe__happy", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if intent_rejected {
+            intent_record(&["rejected", "accept_TransferSafe__happy"]);
         }
+        intent_record(&["at", "accept_TransferSafe__happy", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__happy", "check"]);
         if !(post_sender_balance == (pre_sender_balance - amount)) {
-            return Err(String::from("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"));
+            return Err(intent_violated("accept_TransferSafe__happy", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))"));
         }
         if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-            return Err(String::from("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"));
+            return Err(intent_violated("accept_TransferSafe__happy", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))"));
         }
         if !(post_sender_balance >= 0) {
-            return Err(String::from("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"));
+            return Err(intent_violated("accept_TransferSafe__happy", "TransferSafe/no_overdraft", "(sender.balance' >= 0)"));
         }
+        if intent_rejected {
+            intent_record(&["at", "accept_TransferSafe__happy", "call"]);
+            return Err(String::from("operation rejected an input every require allows"));
+        }
+        intent_record(&["at", "accept_TransferSafe__happy", "teardown"]);
         Ok(())
     }
     .await;
@@ -119,25 +192,39 @@ async fn accept_TransferSafe__happy() {
 #[tokio::test]
 async fn accept_TransferSafe__violates_TransferSafe_positive() {
     // scenario: violates TransferSafe/positive — expect reject + state unchanged (D3)
+    intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "construct"]);
         let mut sender = world.account("x", 0, true).await;
         let mut receiver = world.account("x", 0, true).await;
         let amount: i64 = 0;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        let result = world.transfer(&mut sender, &mut receiver, amount).await;
-        if !matches!(result, Err(bank_demo::TransferError::InsufficientFunds)) {
-            return Err(String::from("clause TransferSafe/positive violated: operation must return Err(bank_demo::TransferError::InsufficientFunds)"));
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if !intent_rejected {
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "operation must be rejected, but it went through"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "check"]);
         if post_sender_balance != pre_sender_balance {
-            return Err(String::from("clause TransferSafe/positive violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "rejected operation must leave state unchanged"));
         }
         if post_receiver_balance != pre_receiver_balance {
-            return Err(String::from("clause TransferSafe/positive violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "rejected operation must leave state unchanged"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive", "teardown"]);
         Ok(())
     }
     .await;
@@ -150,25 +237,39 @@ async fn accept_TransferSafe__violates_TransferSafe_positive() {
 #[tokio::test]
 async fn accept_TransferSafe__violates_TransferSafe_positive_case_2() {
     // scenario: violates TransferSafe/positive case 2 — expect reject + state unchanged (D3)
+    intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "construct"]);
         let mut sender = world.account("x", 0, true).await;
         let mut receiver = world.account("x", 0, true).await;
         let amount: i64 = -1;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        let result = world.transfer(&mut sender, &mut receiver, amount).await;
-        if !matches!(result, Err(bank_demo::TransferError::InsufficientFunds)) {
-            return Err(String::from("clause TransferSafe/positive violated: operation must return Err(bank_demo::TransferError::InsufficientFunds)"));
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if !intent_rejected {
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "operation must be rejected, but it went through"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "check"]);
         if post_sender_balance != pre_sender_balance {
-            return Err(String::from("clause TransferSafe/positive violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "rejected operation must leave state unchanged"));
         }
         if post_receiver_balance != pre_receiver_balance {
-            return Err(String::from("clause TransferSafe/positive violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "rejected operation must leave state unchanged"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_positive_case_2", "teardown"]);
         Ok(())
     }
     .await;
@@ -181,25 +282,39 @@ async fn accept_TransferSafe__violates_TransferSafe_positive_case_2() {
 #[tokio::test]
 async fn accept_TransferSafe__violates_TransferSafe_funds() {
     // scenario: violates TransferSafe/funds — expect reject + state unchanged (D3)
+    intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "construct"]);
         let mut sender = world.account("x", 0, true).await;
         let mut receiver = world.account("x", 0, true).await;
         let amount: i64 = 1;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        let result = world.transfer(&mut sender, &mut receiver, amount).await;
-        if !matches!(result, Err(bank_demo::TransferError::InsufficientFunds)) {
-            return Err(String::from("clause TransferSafe/funds violated: operation must return Err(bank_demo::TransferError::InsufficientFunds)"));
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if !intent_rejected {
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "operation must be rejected, but it went through"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "check"]);
         if post_sender_balance != pre_sender_balance {
-            return Err(String::from("clause TransferSafe/funds violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "rejected operation must leave state unchanged"));
         }
         if post_receiver_balance != pre_receiver_balance {
-            return Err(String::from("clause TransferSafe/funds violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "rejected operation must leave state unchanged"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_funds", "teardown"]);
         Ok(())
     }
     .await;
@@ -212,25 +327,39 @@ async fn accept_TransferSafe__violates_TransferSafe_funds() {
 #[tokio::test]
 async fn accept_TransferSafe__violates_TransferSafe_active() {
     // scenario: violates TransferSafe/active — expect reject + state unchanged (D3)
+    intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "construct"]);
         let mut sender = world.account("x", 1, false).await;
         let mut receiver = world.account("x", 0, true).await;
         let amount: i64 = 1;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        let result = world.transfer(&mut sender, &mut receiver, amount).await;
-        if !matches!(result, Err(bank_demo::TransferError::InsufficientFunds)) {
-            return Err(String::from("clause TransferSafe/active violated: operation must return Err(bank_demo::TransferError::InsufficientFunds)"));
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if !intent_rejected {
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "operation must be rejected, but it went through"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "check"]);
         if post_sender_balance != pre_sender_balance {
-            return Err(String::from("clause TransferSafe/active violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "rejected operation must leave state unchanged"));
         }
         if post_receiver_balance != pre_receiver_balance {
-            return Err(String::from("clause TransferSafe/active violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "rejected operation must leave state unchanged"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active", "teardown"]);
         Ok(())
     }
     .await;
@@ -243,25 +372,39 @@ async fn accept_TransferSafe__violates_TransferSafe_active() {
 #[tokio::test]
 async fn accept_TransferSafe__violates_TransferSafe_active_case_2() {
     // scenario: violates TransferSafe/active case 2 — expect reject + state unchanged (D3)
+    intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "construct"]);
         let mut sender = world.account("x", 1, true).await;
         let mut receiver = world.account("x", 0, false).await;
         let amount: i64 = 1;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        let result = world.transfer(&mut sender, &mut receiver, amount).await;
-        if !matches!(result, Err(bank_demo::TransferError::InsufficientFunds)) {
-            return Err(String::from("clause TransferSafe/active violated: operation must return Err(bank_demo::TransferError::InsufficientFunds)"));
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if !intent_rejected {
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "operation must be rejected, but it went through"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "check"]);
         if post_sender_balance != pre_sender_balance {
-            return Err(String::from("clause TransferSafe/active violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "rejected operation must leave state unchanged"));
         }
         if post_receiver_balance != pre_receiver_balance {
-            return Err(String::from("clause TransferSafe/active violated: rejected operation must leave state unchanged"));
+            return Err(intent_violated("accept_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "rejected operation must leave state unchanged"));
         }
+        intent_record(&["at", "accept_TransferSafe__violates_TransferSafe_active_case_2", "teardown"]);
         Ok(())
     }
     .await;
@@ -274,27 +417,46 @@ async fn accept_TransferSafe__violates_TransferSafe_active_case_2() {
 #[tokio::test]
 async fn accept_TransferSafe__boundary_TransferSafe_funds() {
     // scenario: boundary TransferSafe/funds (Z3 witness)
+    intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "setup"]);
     let mut world = bank_demo::World::open().await;
     let outcome: Result<(), String> = async {
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "construct"]);
         let mut sender = world.account("", 1, true).await;
         let mut receiver = world.account("", 0, true).await;
         let amount: i64 = 1;
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "read-before"]);
         let pre_sender_balance = (sender.balance) as i64;
         let pre_receiver_balance = (receiver.balance) as i64;
-        if (world.transfer(&mut sender, &mut receiver, amount).await).is_err() {
-            return Err(String::from("operation returned Err for a valid input"));
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "call"]);
+        let intent_rejected = {
+            let result = world.transfer(&mut sender, &mut receiver, amount).await;
+            let rejected = matches!(result, Err(bank_demo::TransferError::InsufficientFunds));
+            if !rejected && result.is_err() {
+                return Err(String::from("operation returned an error that is not the declared rejection"));
+            }
+            rejected
+        };
+        if intent_rejected {
+            intent_record(&["rejected", "accept_TransferSafe__boundary_TransferSafe_funds"]);
         }
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "read-after"]);
         let post_sender_balance = (sender.balance) as i64;
         let post_receiver_balance = (receiver.balance) as i64;
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "check"]);
         if !(post_sender_balance == (pre_sender_balance - amount)) {
-            return Err(String::from("clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"));
+            return Err(intent_violated("accept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))"));
         }
         if !(post_receiver_balance == (pre_receiver_balance + amount)) {
-            return Err(String::from("clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"));
+            return Err(intent_violated("accept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))"));
         }
         if !(post_sender_balance >= 0) {
-            return Err(String::from("clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"));
+            return Err(intent_violated("accept_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/no_overdraft", "(sender.balance' >= 0)"));
         }
+        if intent_rejected {
+            intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "call"]);
+            return Err(String::from("operation rejected an input every require allows"));
+        }
+        intent_record(&["at", "accept_TransferSafe__boundary_TransferSafe_funds", "teardown"]);
         Ok(())
     }
     .await;

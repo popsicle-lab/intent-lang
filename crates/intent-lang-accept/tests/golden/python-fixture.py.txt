@@ -10,28 +10,59 @@ import asyncio
 import pytest
 import bank_world
 
+def intent_record(*fields):
+    # What happened; `intent` reads it instead of guessing from messages.
+    import os
+    path = os.environ.get("INTENT_ACCEPT_RECORD")
+    if path:
+        line = "\t".join(str(x).replace("\n", "\\n") for x in fields)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def intent_violated(test, clause, message):
+    intent_record("violated", test, clause, message)
+    return f"clause {clause} violated: {message}"
+
+
 def test_TransferSafe__example_0_____():
     async def case():
         # example: 工资转账 (D5 — author-picked business values)
+        intent_record("at", "test_TransferSafe__example_0_____", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__example_0_____", "construct")
             sender = world.account(owner="x", balance=1000, active=True)
             receiver = world.account(owner="x", balance=50, active=True)
             amount = 300
+            intent_record("at", "test_TransferSafe__example_0_____", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            await world.transfer(sender, receiver, amount)
+            intent_record("at", "test_TransferSafe__example_0_____", "call")
+            intent_rejected = False
+            try:
+                await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            if intent_rejected:
+                intent_record("rejected", "test_TransferSafe__example_0_____")
+            intent_record("at", "test_TransferSafe__example_0_____", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert (post["sender.balance"] == 700), "clause TransferSafe/example[0] violated: expected sender.balance' == 700"
-            assert (post["receiver.balance"] == 350), "clause TransferSafe/example[0] violated: expected receiver.balance' == 350"
-            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"
-            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), "clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"
-            assert (post["sender.balance"] >= 0), "clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"
+            intent_record("at", "test_TransferSafe__example_0_____", "check")
+            assert (post["sender.balance"] == 700), intent_violated("test_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected sender.balance' == 700")
+            assert (post["receiver.balance"] == 350), intent_violated("test_TransferSafe__example_0_____", "TransferSafe/example[0]", "expected receiver.balance' == 350")
+            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), intent_violated("test_TransferSafe__example_0_____", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
+            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), intent_violated("test_TransferSafe__example_0_____", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
+            assert (post["sender.balance"] >= 0), intent_violated("test_TransferSafe__example_0_____", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
+            if intent_rejected:
+                intent_record("at", "test_TransferSafe__example_0_____", "call")
+                pytest.fail("operation rejected an input every require allows")
+            intent_record("at", "test_TransferSafe__example_0_____", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -40,25 +71,41 @@ def test_TransferSafe__example_0_____():
 def test_TransferSafe__example_1_________():
     async def case():
         # example: 全额转出（边界） (D5 — author-picked business values)
+        intent_record("at", "test_TransferSafe__example_1_________", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__example_1_________", "construct")
             sender = world.account(owner="x", balance=42, active=True)
             receiver = world.account(owner="x", balance=0, active=True)
             amount = 42
+            intent_record("at", "test_TransferSafe__example_1_________", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            await world.transfer(sender, receiver, amount)
+            intent_record("at", "test_TransferSafe__example_1_________", "call")
+            intent_rejected = False
+            try:
+                await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            if intent_rejected:
+                intent_record("rejected", "test_TransferSafe__example_1_________")
+            intent_record("at", "test_TransferSafe__example_1_________", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert (post["sender.balance"] == 0), "clause TransferSafe/example[1] violated: expected sender.balance' == 0"
-            assert (post["receiver.balance"] == 42), "clause TransferSafe/example[1] violated: expected receiver.balance' == 42"
-            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"
-            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), "clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"
-            assert (post["sender.balance"] >= 0), "clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"
+            intent_record("at", "test_TransferSafe__example_1_________", "check")
+            assert (post["sender.balance"] == 0), intent_violated("test_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected sender.balance' == 0")
+            assert (post["receiver.balance"] == 42), intent_violated("test_TransferSafe__example_1_________", "TransferSafe/example[1]", "expected receiver.balance' == 42")
+            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), intent_violated("test_TransferSafe__example_1_________", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
+            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), intent_violated("test_TransferSafe__example_1_________", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
+            assert (post["sender.balance"] >= 0), intent_violated("test_TransferSafe__example_1_________", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
+            if intent_rejected:
+                intent_record("at", "test_TransferSafe__example_1_________", "call")
+                pytest.fail("operation rejected an input every require allows")
+            intent_record("at", "test_TransferSafe__example_1_________", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -67,23 +114,39 @@ def test_TransferSafe__example_1_________():
 def test_TransferSafe__happy():
     async def case():
         # scenario: happy (Z3 witness)
+        intent_record("at", "test_TransferSafe__happy", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__happy", "construct")
             sender = world.account(owner="", balance=1, active=True)
             receiver = world.account(owner="", balance=0, active=True)
             amount = 1
+            intent_record("at", "test_TransferSafe__happy", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            await world.transfer(sender, receiver, amount)
+            intent_record("at", "test_TransferSafe__happy", "call")
+            intent_rejected = False
+            try:
+                await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            if intent_rejected:
+                intent_record("rejected", "test_TransferSafe__happy")
+            intent_record("at", "test_TransferSafe__happy", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"
-            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), "clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"
-            assert (post["sender.balance"] >= 0), "clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"
+            intent_record("at", "test_TransferSafe__happy", "check")
+            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), intent_violated("test_TransferSafe__happy", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
+            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), intent_violated("test_TransferSafe__happy", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
+            assert (post["sender.balance"] >= 0), intent_violated("test_TransferSafe__happy", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
+            if intent_rejected:
+                intent_record("at", "test_TransferSafe__happy", "call")
+                pytest.fail("operation rejected an input every require allows")
+            intent_record("at", "test_TransferSafe__happy", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -92,22 +155,33 @@ def test_TransferSafe__happy():
 def test_TransferSafe__violates_TransferSafe_positive():
     async def case():
         # scenario: violates TransferSafe/positive — expect reject + state unchanged (D3)
+        intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "construct")
             sender = world.account(owner="x", balance=0, active=True)
             receiver = world.account(owner="x", balance=0, active=True)
             amount = 0
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            with pytest.raises(bank_world.Rejected):
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "call")
+            intent_rejected = False
+            try:
                 await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            assert intent_rejected, intent_violated("test_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "operation must be rejected, but it went through")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert post == pre, "clause TransferSafe/positive violated: rejected operation must leave state unchanged"
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "check")
+            assert post == pre, intent_violated("test_TransferSafe__violates_TransferSafe_positive", "TransferSafe/positive", "rejected operation must leave state unchanged")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -116,22 +190,33 @@ def test_TransferSafe__violates_TransferSafe_positive():
 def test_TransferSafe__violates_TransferSafe_positive_case_2():
     async def case():
         # scenario: violates TransferSafe/positive case 2 — expect reject + state unchanged (D3)
+        intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "construct")
             sender = world.account(owner="x", balance=0, active=True)
             receiver = world.account(owner="x", balance=0, active=True)
             amount = -1
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            with pytest.raises(bank_world.Rejected):
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "call")
+            intent_rejected = False
+            try:
                 await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            assert intent_rejected, intent_violated("test_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "operation must be rejected, but it went through")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert post == pre, "clause TransferSafe/positive violated: rejected operation must leave state unchanged"
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "check")
+            assert post == pre, intent_violated("test_TransferSafe__violates_TransferSafe_positive_case_2", "TransferSafe/positive", "rejected operation must leave state unchanged")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_positive_case_2", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -140,22 +225,33 @@ def test_TransferSafe__violates_TransferSafe_positive_case_2():
 def test_TransferSafe__violates_TransferSafe_funds():
     async def case():
         # scenario: violates TransferSafe/funds — expect reject + state unchanged (D3)
+        intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "construct")
             sender = world.account(owner="x", balance=0, active=True)
             receiver = world.account(owner="x", balance=0, active=True)
             amount = 1
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            with pytest.raises(bank_world.Rejected):
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "call")
+            intent_rejected = False
+            try:
                 await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            assert intent_rejected, intent_violated("test_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "operation must be rejected, but it went through")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert post == pre, "clause TransferSafe/funds violated: rejected operation must leave state unchanged"
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "check")
+            assert post == pre, intent_violated("test_TransferSafe__violates_TransferSafe_funds", "TransferSafe/funds", "rejected operation must leave state unchanged")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_funds", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -164,22 +260,33 @@ def test_TransferSafe__violates_TransferSafe_funds():
 def test_TransferSafe__violates_TransferSafe_active():
     async def case():
         # scenario: violates TransferSafe/active — expect reject + state unchanged (D3)
+        intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "construct")
             sender = world.account(owner="x", balance=1, active=False)
             receiver = world.account(owner="x", balance=0, active=True)
             amount = 1
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            with pytest.raises(bank_world.Rejected):
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "call")
+            intent_rejected = False
+            try:
                 await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            assert intent_rejected, intent_violated("test_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "operation must be rejected, but it went through")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert post == pre, "clause TransferSafe/active violated: rejected operation must leave state unchanged"
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "check")
+            assert post == pre, intent_violated("test_TransferSafe__violates_TransferSafe_active", "TransferSafe/active", "rejected operation must leave state unchanged")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -188,22 +295,33 @@ def test_TransferSafe__violates_TransferSafe_active():
 def test_TransferSafe__violates_TransferSafe_active_case_2():
     async def case():
         # scenario: violates TransferSafe/active case 2 — expect reject + state unchanged (D3)
+        intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "construct")
             sender = world.account(owner="x", balance=1, active=True)
             receiver = world.account(owner="x", balance=0, active=False)
             amount = 1
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            with pytest.raises(bank_world.Rejected):
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "call")
+            intent_rejected = False
+            try:
                 await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            assert intent_rejected, intent_violated("test_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "operation must be rejected, but it went through")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert post == pre, "clause TransferSafe/active violated: rejected operation must leave state unchanged"
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "check")
+            assert post == pre, intent_violated("test_TransferSafe__violates_TransferSafe_active_case_2", "TransferSafe/active", "rejected operation must leave state unchanged")
+            intent_record("at", "test_TransferSafe__violates_TransferSafe_active_case_2", "teardown")
         finally:
             await world.close()
     asyncio.run(case())
@@ -212,23 +330,39 @@ def test_TransferSafe__violates_TransferSafe_active_case_2():
 def test_TransferSafe__boundary_TransferSafe_funds():
     async def case():
         # scenario: boundary TransferSafe/funds (Z3 witness)
+        intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "setup")
         world = await bank_world.open()
         try:
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "construct")
             sender = world.account(owner="", balance=1, active=True)
             receiver = world.account(owner="", balance=0, active=True)
             amount = 1
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "read-before")
             pre = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            await world.transfer(sender, receiver, amount)
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "call")
+            intent_rejected = False
+            try:
+                await world.transfer(sender, receiver, amount)
+            except bank_world.Rejected:
+                intent_rejected = True
+            if intent_rejected:
+                intent_record("rejected", "test_TransferSafe__boundary_TransferSafe_funds")
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "read-after")
             post = {
                 "sender.balance": world.balance_of(sender),
                 "receiver.balance": world.balance_of(receiver),
             }
-            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), "clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"
-            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), "clause TransferSafe/credit violated: (receiver.balance' == (receiver.balance + amount))"
-            assert (post["sender.balance"] >= 0), "clause TransferSafe/no_overdraft violated: (sender.balance' >= 0)"
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "check")
+            assert (post["sender.balance"] == (pre["sender.balance"] - amount)), intent_violated("test_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/debit", "(sender.balance' == (sender.balance - amount))")
+            assert (post["receiver.balance"] == (pre["receiver.balance"] + amount)), intent_violated("test_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/credit", "(receiver.balance' == (receiver.balance + amount))")
+            assert (post["sender.balance"] >= 0), intent_violated("test_TransferSafe__boundary_TransferSafe_funds", "TransferSafe/no_overdraft", "(sender.balance' >= 0)")
+            if intent_rejected:
+                intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "call")
+                pytest.fail("operation rejected an input every require allows")
+            intent_record("at", "test_TransferSafe__boundary_TransferSafe_funds", "teardown")
         finally:
             await world.close()
     asyncio.run(case())

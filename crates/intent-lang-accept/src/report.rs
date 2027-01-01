@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::binding::Adapter;
 use crate::codegen::{BranchReach, ConditionEntry, Gap, Manifest};
@@ -17,13 +17,89 @@ use crate::coverage::{CoverageFormat, ExternalCoverage};
 
 // ── JUnit parsing (minimal) ───────────────────────────────────
 
-/// One generated test as the runner reported it.
-#[derive(Debug, Clone)]
+/// One generated test: what the runner reported, and what the test itself
+/// recorded while it ran. Only the record tells a broken clause from a broken
+/// test; the runner's message can come from anywhere.
+#[derive(Debug, Clone, Default)]
 pub struct TestResult {
     pub name: String,
     pub failure: Option<String>,
+    /// Where an unexpected error was raised, as `<file>:<line>`.
+    pub location: Option<String>,
+    /// The last stage the test entered.
+    pub stage: Option<Stage>,
+    /// The clause whose check the test saw fail.
+    pub violated: Option<Violation>,
+    /// The operation rejected an input every `require` allows.
+    pub rejected: bool,
     /// Condition branches the test recorded.
     pub observed: Vec<Observed>,
+}
+
+/// The stages of a generated test, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    /// `fixture.setup`.
+    Setup,
+    /// The inputs are built: `types.*.construct`.
+    Construct,
+    /// `state.*.read` before the operation.
+    ReadBefore,
+    /// The operation itself: `ops.*.call`.
+    Call,
+    /// `state.*.read` after the operation.
+    ReadAfter,
+    /// The clauses are evaluated on what was read.
+    Check,
+    /// `fixture.teardown`.
+    Teardown,
+}
+
+impl Stage {
+    const ALL: [Stage; 7] = [
+        Stage::Setup,
+        Stage::Construct,
+        Stage::ReadBefore,
+        Stage::Call,
+        Stage::ReadAfter,
+        Stage::Check,
+        Stage::Teardown,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stage::Setup => "setup",
+            Stage::Construct => "construct",
+            Stage::ReadBefore => "read-before",
+            Stage::Call => "call",
+            Stage::ReadAfter => "read-after",
+            Stage::Check => "check",
+            Stage::Teardown => "teardown",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Option<Stage> {
+        Stage::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    fn doing(self) -> &'static str {
+        match self {
+            Stage::Setup => "setting up the fixture",
+            Stage::Construct => "building the inputs",
+            Stage::ReadBefore => "reading the state before the operation",
+            Stage::Call => "calling the operation",
+            Stage::ReadAfter => "reading the state after the operation",
+            Stage::Check => "evaluating the clauses",
+            Stage::Teardown => "tearing down the fixture",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    pub clause_id: String,
+    pub message: String,
 }
 
 /// Whether branch `branch` of clause `clause_id`'s condition held in a run.
@@ -45,6 +121,10 @@ pub enum Outcome {
 pub struct JunitCase {
     pub name: String,
     pub outcome: Outcome,
+    /// The runner called it an `<error>`, not a `<failure>`.
+    pub errored: bool,
+    /// The text of the failure, usually a traceback.
+    pub trace: String,
     /// `<property name=… value=…/>` of the test case, in order.
     pub properties: Vec<(String, String)>,
 }
@@ -67,8 +147,13 @@ pub fn parse_junit(xml: &str) -> Vec<JunitCase> {
             let body_end = rest.find("</testcase>").unwrap_or(rest.len());
             &rest[tag_end + 1..body_end]
         };
-        let outcome = if let Some(fpos) = body.find("<failure").or_else(|| body.find("<error")) {
+        let failure = body.find("<failure");
+        let errored = failure.is_none() && body.contains("<error");
+        let mut trace = String::new();
+        let outcome = if let Some(fpos) = failure.or_else(|| body.find("<error")) {
             let ftag_end = body[fpos..].find('>').map_or(body.len(), |i| fpos + i + 1);
+            let text = &body[ftag_end..];
+            trace = unescape_xml(&text[..text.find("</").unwrap_or(text.len())]);
             let msg = extract_attr(&body[fpos..ftag_end], "message")
                 .unwrap_or_else(|| "test failed".to_string());
             Outcome::Failed(msg)
@@ -88,6 +173,8 @@ pub fn parse_junit(xml: &str) -> Vec<JunitCase> {
         out.push(JunitCase {
             name,
             outcome,
+            errored,
+            trace,
             properties,
         });
         rest = &rest[tag_end + 1..];
@@ -119,13 +206,14 @@ fn unescape_xml(s: &str) -> String {
 pub enum ClauseStatus {
     /// Every exercising scenario passed.
     Passed,
-    /// At least one scenario failed.
+    /// The implementation was seen to break it in at least one scenario.
     Failed,
     /// Every scenario passed, but the clause's condition held in none of
     /// them, so nothing was checked. Unlike `ManualPending`, a machine could
     /// check it: with an example, or once the requirement is fixed.
     Unexercised,
-    /// Never evaluated: earlier assertions in every test failed first.
+    /// No verdict: a test that should have checked it broke before it could,
+    /// or earlier assertions failed first in every test. `failure` tells.
     Blocked,
     /// Only skipped external tests claim it.
     Skipped,
@@ -166,6 +254,30 @@ pub enum SourceInfo {
     },
 }
 
+/// What a failure of a test says about the implementation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    /// The operation ran, and what was read afterwards breaks the clause.
+    Violation,
+    /// Something else broke, so the clause was not checked.
+    Error,
+    /// Nobody said which of the two it was.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Failure {
+    pub origin: Origin,
+    /// Where the test was; `null` when that is not known.
+    pub stage: Option<Stage>,
+    /// The test as its runner names it.
+    pub test: String,
+    pub message: String,
+    /// Where an unexpected error was raised, as `<file>:<line>`.
+    pub location: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ClauseResult {
     pub id: String,
@@ -179,6 +291,9 @@ pub struct ClauseResult {
     pub reason: Option<String>,
     /// Why the clause is not known to hold; `None` when it is.
     pub gap: Option<Gap>,
+    /// The failure behind a `failed` clause, or behind a `blocked` one whose
+    /// test broke. Only `origin: violation` shows wrong behavior.
+    pub failure: Option<Failure>,
     /// Number of scenarios or external tests that evaluated this clause.
     pub scenarios: usize,
     /// How many of `scenarios` had the clause's condition hold; all of them
@@ -228,6 +343,7 @@ pub struct ClauseSource {
     pub source: String,
     pub status: ClauseStatus,
     pub gap: Option<Gap>,
+    pub failure: Option<Failure>,
     pub scenarios: usize,
     pub exercised: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,6 +384,9 @@ pub struct Summary {
     pub manual_pending: usize,
     /// Generated tests run, over all bindings.
     pub tests_run: usize,
+    /// Generated tests that broke, or never ran, without seeing a clause
+    /// violated.
+    pub tests_errored: usize,
     pub conditions: ConditionSummary,
     /// How many clauses each gap leaves open.
     pub gaps: BTreeMap<Gap, usize>,
@@ -340,10 +459,11 @@ pub enum Expect {
     /// The implementation is done: the clause verdicts decide the gate.
     Pass,
     /// The tests were generated before the implementation (the red step of
-    /// a spec run): the gate passes when at least one generated test ran
-    /// and none passed. A test passing now checks nothing the code does not
-    /// already do, or the feature exists already. External coverage and
-    /// manual items do not count.
+    /// a spec run): the gate passes when there are generated tests and every
+    /// one of them saw a clause violated. A test passing now checks nothing
+    /// the code does not already do, or the feature exists already; a test
+    /// that broke shows nothing. External coverage and manual items do not
+    /// count.
     Fail,
 }
 
@@ -365,6 +485,9 @@ pub struct Gate {
     /// `<binding>:<test>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unexpected_passes: Vec<String>,
+    /// The tests `summary.tests_errored` counts, as `<binding>:<test>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errored_tests: Vec<String>,
 }
 
 /// One binding's manifest with the results of running its tests.
@@ -375,14 +498,43 @@ pub struct BindingRun<'a> {
 
 // ── Merge ─────────────────────────────────────────────────────
 
-/// Tests that evaluated one clause and its failures as (scenario, message).
+/// What the tests of one clause came to.
 #[derive(Default)]
 struct Evaluated<'a> {
+    /// Tests that evaluated it.
     tests: BTreeSet<&'a str>,
-    failures: Vec<(&'a str, String)>,
+    /// Failures as (scenario, failure, why), violations apart from the rest.
+    violations: Vec<(&'a str, Failure, Option<String>)>,
+    errors: Vec<(&'a str, Failure, Option<String>)>,
 }
 
-const NOT_RUN: &str = "test did not run";
+/// How a generated test failed; `None` when it passed. Decided by what the
+/// test recorded, never by the wording of the message.
+fn failure_of(name: &str, result: Option<&TestResult>) -> Option<Failure> {
+    let failure = |origin, stage, message, location| {
+        Some(Failure {
+            origin,
+            stage,
+            test: name.to_string(),
+            message,
+            location,
+        })
+    };
+    let Some(r) = result else {
+        let message = "test did not run".to_string();
+        return failure(Origin::Error, None, message, None);
+    };
+    if let Some(v) = &r.violated {
+        let message = format!("clause {} violated: {}", v.clause_id, v.message);
+        return failure(Origin::Violation, r.stage, message, None);
+    }
+    let message = first_line(r.failure.as_ref()?);
+    let origin = match r.stage {
+        Some(_) => Origin::Error,
+        None => Origin::Unknown,
+    };
+    failure(origin, r.stage, message, r.location.clone())
+}
 
 /// What one binding's tests say (D9).
 struct BindingResult {
@@ -513,32 +665,38 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
         .map(|id| (id.as_str(), Evaluated::default()))
         .collect();
     for t in &manifest.tests {
-        let failure = match by_name.get(t.name.as_str()) {
-            // Never ran (collection error): a failure on all its clauses;
-            // silent loss would fake green.
-            None => Some(NOT_RUN.to_string()),
-            Some(r) => r.failure.clone(),
-        };
-        let Some(msg) = failure else {
+        let result = by_name.get(t.name.as_str()).copied();
+        let Some(failure) = failure_of(&t.name, result) else {
             for id in &t.clause_ids {
                 runs.entry(id).or_default().tests.insert(&t.name);
             }
             continue;
         };
-        // Attribute precisely: assert messages carry `clause <id>`.
-        // Unblamed clauses in a failed test were never evaluated (asserts
-        // run in order); with zero evaluated scenarios they are `blocked`.
-        let blamed: Vec<&String> = t
-            .clause_ids
-            .iter()
-            .filter(|id| msg.contains(&format!("clause {id} ")))
-            .collect();
-        for id in &t.clause_ids {
-            if blamed.is_empty() || blamed.contains(&id) {
-                let entry = runs.entry(id).or_default();
-                entry.tests.insert(&t.name);
-                entry.failures.push((&t.scenario, first_line(&msg)));
+        // The clauses checked after a violated one were never evaluated;
+        // with no other scenario they are `blocked`.
+        if let Some(v) = result.and_then(|r| r.violated.as_ref()) {
+            let why = result
+                .is_some_and(|r| r.rejected)
+                .then(|| "the operation rejected an input every require allows".to_string());
+            let entry = runs.entry(&v.clause_id).or_default();
+            entry.tests.insert(&t.name);
+            entry.violations.push((&t.scenario, failure, why));
+            continue;
+        }
+        // Any other failure says nothing about any clause, but each of them
+        // lost a scenario that should have checked it.
+        let why = match (failure.origin, failure.stage) {
+            (Origin::Unknown, _) => {
+                "not checked — the test failed without a record of what happened".to_string()
             }
+            (_, Some(stage)) => format!("not checked — the test broke while {}", stage.doing()),
+            (_, None) => "not checked — the test did not run".to_string(),
+        };
+        for id in &t.clause_ids {
+            let entry = runs.entry(id).or_default();
+            entry
+                .errors
+                .push((&t.scenario, failure.clone(), Some(why.clone())));
         }
     }
 
@@ -551,21 +709,31 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
         entries.iter().map(|c| (c.clause_id.as_str(), c)).collect();
     let mut conditions = BTreeMap::new();
     let mut out: BTreeMap<String, ClauseSource> = BTreeMap::new();
-    for (id, Evaluated { tests, failures }) in runs {
+    for (id, e) in runs {
+        let Evaluated {
+            tests,
+            violations,
+            errors,
+        } = e;
         let condition = condition_of.get(id).copied();
         let exercised = times_exercised(condition, &tests);
-        let (mut detail, mut scenario, mut reason) = (None, None, None);
+        let (mut failure, mut scenario, mut reason) = (None, None, None);
         let gap;
-        let status = match (failures.first(), condition) {
-            (Some((sc, msg)), _) => {
-                detail = Some(msg.clone());
+        let decisive = violations.into_iter().chain(errors).next();
+        let status = match (decisive, condition) {
+            (Some((sc, f, why)), _) => {
+                let (origin, stage) = (f.origin, f.stage);
                 scenario = Some(sc.to_string());
-                gap = Some(if failures.iter().all(|(_, m)| m == NOT_RUN) {
-                    Gap::NotRun
-                } else {
-                    Gap::Violated
-                });
-                ClauseStatus::Failed
+                reason = why;
+                failure = Some(f);
+                let (status, g) = match origin {
+                    Origin::Violation => (ClauseStatus::Failed, Gap::Violated),
+                    Origin::Error if stage.is_none() => (ClauseStatus::Blocked, Gap::NotRun),
+                    Origin::Error => (ClauseStatus::Blocked, Gap::Errored),
+                    Origin::Unknown => (ClauseStatus::Blocked, Gap::Unattributed),
+                };
+                gap = Some(g);
+                status
             }
             (None, _) if tests.is_empty() => {
                 reason =
@@ -596,7 +764,8 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
                 gap,
                 scenarios: tests.len(),
                 exercised,
-                detail,
+                detail: failure.as_ref().map(|f| f.message.clone()),
+                failure,
                 scenario,
                 reason,
             },
@@ -610,6 +779,7 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
                 source: source.clone(),
                 status: ClauseStatus::ManualPending,
                 gap: Some(m.gap),
+                failure: None,
                 scenarios: 0,
                 exercised: Some(0),
                 detail: None,
@@ -626,37 +796,78 @@ fn evaluate_binding(run: &BindingRun) -> BindingResult {
 fn evaluate_external(cov: &ExternalCoverage) -> BTreeMap<String, ClauseSource> {
     let mut out: BTreeMap<String, ClauseSource> = BTreeMap::new();
     for r in &cov.results {
-        let e = out.entry(r.clause.clone()).or_insert_with(|| ClauseSource {
+        let mut this = ClauseSource {
             source: cov.source.clone(),
             status: ClauseStatus::Skipped,
             gap: Some(Gap::Skipped),
+            failure: None,
             scenarios: 0,
             exercised: Some(0),
             detail: None,
             scenario: None,
             reason: None,
-        });
+        };
         match &r.outcome {
             Outcome::Skipped => {}
             Outcome::Passed => {
-                e.scenarios += 1;
-                if e.status == ClauseStatus::Skipped {
-                    e.status = ClauseStatus::Passed;
-                    e.gap = None;
-                }
+                this.scenarios = 1;
+                this.status = ClauseStatus::Passed;
+                this.gap = None;
+            }
+            Outcome::Failed(_) if r.blocked => {
+                this.status = ClauseStatus::Blocked;
+                this.gap = Some(Gap::Blocked);
+                this.scenario = Some(r.test.clone());
+                this.reason = Some("not evaluated — another clause failed first".to_string());
             }
             Outcome::Failed(msg) => {
-                e.scenarios += 1;
-                if e.status != ClauseStatus::Failed {
-                    e.status = ClauseStatus::Failed;
-                    e.gap = Some(Gap::Violated);
-                    e.detail = Some(first_line(msg));
-                    e.scenario = Some(r.test.clone());
+                let message = first_line(msg);
+                this.detail = Some(message.clone());
+                this.scenario = Some(r.test.clone());
+                this.failure = Some(Failure {
+                    origin: r.origin,
+                    stage: r.stage,
+                    test: r.test.clone(),
+                    message,
+                    location: None,
+                });
+                match r.origin {
+                    Origin::Violation => {
+                        this.scenarios = 1;
+                        this.status = ClauseStatus::Failed;
+                        this.gap = Some(Gap::Violated);
+                    }
+                    Origin::Error => {
+                        this.status = ClauseStatus::Blocked;
+                        this.gap = Some(Gap::Errored);
+                        this.reason = Some("not checked — the test broke".to_string());
+                    }
+                    Origin::Unknown => {
+                        this.status = ClauseStatus::Blocked;
+                        this.gap = Some(Gap::Unattributed);
+                        this.reason = Some(
+                            "the test failed, but does not say that this clause was violated"
+                                .to_string(),
+                        );
+                    }
                 }
             }
         }
         // The author of a tagged test vouches that it exercises the clause.
-        e.exercised = Some(e.scenarios);
+        this.exercised = Some(this.scenarios);
+        match out.get_mut(&r.clause) {
+            None => {
+                out.insert(r.clause.clone(), this);
+            }
+            Some(e) => {
+                let scenarios = e.scenarios + this.scenarios;
+                if this.rank() < e.rank() {
+                    *e = this;
+                }
+                e.scenarios = scenarios;
+                e.exercised = Some(scenarios);
+            }
+        }
     }
     out
 }
@@ -713,19 +924,21 @@ fn summarize_conditions(clauses: &[ClauseResult], runs: &[BindingRun]) -> Condit
     out
 }
 
-impl ClauseStatus {
-    /// Merge priority, lowest wins: failed anywhere → failed; else passed
-    /// anywhere → passed (a clause manual in one binding and passed in
-    /// another is covered); else unexercised, blocked, skipped,
-    /// manual-pending.
-    fn rank(self) -> u8 {
-        match self {
+impl ClauseSource {
+    /// Merge priority, lowest wins: failed anywhere → failed; else a test
+    /// that broke → blocked, since a pass elsewhere must not hide it; else
+    /// passed anywhere → passed (a clause manual in one binding and passed in
+    /// another is covered); else unexercised, blocked by an earlier
+    /// assertion, skipped, manual-pending.
+    fn rank(&self) -> u8 {
+        match self.status {
             ClauseStatus::Failed => 0,
-            ClauseStatus::Passed => 1,
-            ClauseStatus::Unexercised => 2,
-            ClauseStatus::Blocked => 3,
-            ClauseStatus::Skipped => 4,
-            ClauseStatus::ManualPending => 5,
+            ClauseStatus::Blocked if self.failure.is_some() => 1,
+            ClauseStatus::Passed => 2,
+            ClauseStatus::Unexercised => 3,
+            ClauseStatus::Blocked => 4,
+            ClauseStatus::Skipped => 5,
+            ClauseStatus::ManualPending => 6,
         }
     }
 }
@@ -776,13 +989,10 @@ pub fn build_report(
     let clauses: Vec<ClauseResult> = per_clause
         .into_iter()
         .map(|(id, srcs)| {
-            let status = srcs
-                .iter()
-                .map(|s| s.status)
-                .min_by_key(|s| s.rank())
-                .unwrap_or(ClauseStatus::ManualPending);
-            let decisive = srcs.iter().find(|s| s.status == status);
-            let agreeing = || srcs.iter().filter(|s| s.status == status);
+            let rank = srcs.iter().map(ClauseSource::rank).min();
+            let agreeing = || srcs.iter().filter(|s| Some(s.rank()) == rank);
+            let decisive = agreeing().next();
+            let status = decisive.map_or(ClauseStatus::ManualPending, |s| s.status);
             let scenarios = agreeing().map(|s| s.scenarios).sum();
             let exercised = match agreeing().filter_map(|s| s.exercised).sum() {
                 0 if agreeing().any(|s| s.exercised.is_none()) => None,
@@ -794,6 +1004,7 @@ pub fn build_report(
                 scenario: decisive.and_then(|s| s.scenario.clone()),
                 reason: decisive.and_then(|s| s.reason.clone()),
                 gap: decisive.and_then(|s| s.gap),
+                failure: decisive.and_then(|s| s.failure.clone()),
                 scenarios,
                 exercised,
                 condition: conditions
@@ -854,6 +1065,16 @@ pub fn build_report(
         })
         .collect();
 
+    let mut errored_tests = Vec::new();
+    for run in runs {
+        for t in &run.manifest.tests {
+            let result = run.results.iter().find(|r| r.name == t.name);
+            if failure_of(&t.name, result).is_some_and(|f| f.origin != Origin::Violation) {
+                errored_tests.push(format!("{}:{}", run.manifest.binding_name, t.name));
+            }
+        }
+    }
+
     let count = |s: ClauseStatus| clauses.iter().filter(|c| c.status == s).count();
     let summary = Summary {
         passed: count(ClauseStatus::Passed),
@@ -863,6 +1084,7 @@ pub fn build_report(
         skipped: count(ClauseStatus::Skipped),
         manual_pending: count(ClauseStatus::ManualPending),
         tests_run: runs.iter().map(|r| r.results.len()).sum(),
+        tests_errored: errored_tests.len(),
         conditions: summarize_conditions(&clauses, runs),
         gaps: clauses
             .iter()
@@ -885,17 +1107,23 @@ pub fn build_report(
             .flat_map(|r| {
                 r.results
                     .iter()
-                    .filter(|t| t.failure.is_none())
+                    .filter(|t| t.failure.is_none() && t.violated.is_none())
                     .map(|t| format!("{}:{}", r.manifest.binding_name, t.name))
             })
             .collect(),
     };
     let verdict = match (expect, gate_mode) {
-        (Expect::Fail, _) if summary.tests_run == 0 || !unexpected_passes.is_empty() => {
-            Verdict::Fail
+        (Expect::Fail, _) => {
+            let red =
+                summary.tests_run > 0 && summary.tests_errored == 0 && unexpected_passes.is_empty();
+            if red {
+                Verdict::Pass
+            } else {
+                Verdict::Fail
+            }
         }
-        (Expect::Fail, _) => Verdict::Pass,
-        _ if summary.failed > 0 => Verdict::Fail,
+        // Blocked clauses have a broken test or a failed clause behind them.
+        _ if summary.failed + summary.blocked + summary.tests_errored > 0 => Verdict::Fail,
         (_, GateMode::Strict) if pending > 0 => Verdict::Fail,
         (_, GateMode::Lenient) if pending > 0 => Verdict::PassWithPending,
         _ => Verdict::Pass,
@@ -913,6 +1141,7 @@ pub fn build_report(
             expect,
             verdict,
             unexpected_passes,
+            errored_tests,
         },
     }
 }
