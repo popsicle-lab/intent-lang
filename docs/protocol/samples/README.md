@@ -17,6 +17,16 @@
 | `acceptance/conditions-strict` | 1 | 没有子句失败，但有条件从没成立的子句（`unexercised`），严格门禁不通过 |
 | `acceptance/conditions-lenient` | 0 | 同一份结果，宽松门禁为 `pass-with-pending` |
 | `acceptance/manual` | 1 | 绑定读不到 `o.cancelled`：相关子句待人工（`manual-pending`），不是通过 |
+| `acceptance/origin-correct` | 0 | 正确的实现：同一条 `Reserve/taken` 转绿。下面几份的子句相同，只是出错的地方不同 |
+| `acceptance/origin-wrong` | 1 | 多扣一个座位：`Reserve/taken` 是 `failed`，`failure.origin` 为 `violation`。排在它后面的子句 `blocked`，没有 `failure` |
+| `acceptance/origin-accepts` | 1 | 停售的场次照样卖：该拒绝没有拒绝，`Reserve/open` 是 `violation`，`stage` 为 `call` |
+| `acceptance/origin-refuses` | 1 | 合法的请求被拒绝：状态没有变成规定的样子，`Reserve/taken` 是 `violation`，`reason` 说明请求被拒绝了 |
+| `acceptance/origin-construct` | 1 | 造初始数据漏了一个字段：全部子句 `blocked`，`gap` 为 `errored`，`failure.stage` 为 `construct`。没有一条 `violated` |
+| `acceptance/origin-call` | 1 | 操作崩溃（没写完的实现抛异常也是这样）：`stage` 为 `call`，不是违反 |
+| `acceptance/origin-read` | 1 | 操作之后的状态读不出来：`stage` 为 `read-after`，不知道结果对不对 |
+| `acceptance/origin-red` | 0 | 红灯一步，占位实现什么也不做：每个测试都看到子句被违反，`--expect fail` 通过 |
+| `acceptance/origin-not-red` | 1 | 红灯一步，测试准备出错：什么也没测到，`--expect fail` 不通过，`gate.errored_tests` 列出它们 |
+| `acceptance/origin-external` | 1 | 手写测试失败：说明了 `origin` 的按它归因，没说明的是 `unattributed`，不算违反，也不被别的来源的通过盖住 |
 | `diff/tighter` | 0 | “组织管理员或管理员”改成“仅组织管理员”：前提收紧。`potentially_breaking` 为 false，但 `excluded` 给出的调用方以后会被拒绝 |
 | `diff/reworded` | 0 | 只换了写法：两部分都是 `equivalent` |
 | `diff/weaker` | 0 | 去掉一条保证：结果 `weaker`，`admitted` 是现在允许的结果 |

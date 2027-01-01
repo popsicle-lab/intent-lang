@@ -5,7 +5,7 @@ use intent_lang_accept::binding::{load_binding, Adapter, RejectSignal};
 use intent_lang_accept::codegen::{generate, GenOutput, GenRequest};
 use intent_lang_accept::report::{
     build_report, parse_junit, BindingRun, ClauseStatus, Expect, GateMode, Outcome, TestResult,
-    Verdict,
+    Verdict, Violation,
 };
 use intent_lang_syntax::parse;
 
@@ -55,16 +55,12 @@ fn codegen_embeds_clause_ids_and_covers_scenarios() {
     let gen = gen_demo(Path::new("intent-accept"));
 
     // Clause IDs must be embedded in assert messages (D9).
-    assert!(gen.test_code.contains("clause TransferSafe/debit violated"));
-    assert!(gen
-        .test_code
-        .contains("clause TransferSafe/credit violated"));
+    assert!(gen.test_code.contains(", \"TransferSafe/debit\", "));
+    assert!(gen.test_code.contains(", \"TransferSafe/credit\", "));
     // Frame assertion (D2).
     assert!(gen.test_code.contains("TransferSafe/frame"));
     // Reject tests for all three `else reject` requires (D3).
-    assert!(gen
-        .test_code
-        .contains("pytest.raises(bank_demo.TransferError)"));
+    assert!(gen.test_code.contains("except bank_demo.TransferError:"));
     // One reject test per way a rule can fail: `active` is `sender.active && receiver.active`,
     // so it gets two (sender inactive, receiver inactive).
     let rejects_for = |id: &str| {
@@ -104,15 +100,12 @@ fn report_attributes_failure_to_blamed_clause_only() {
         .iter()
         .map(|t| TestResult {
             name: t.name.clone(),
-            failure: if t.scenario == "happy" {
-                Some(
-                    "AssertionError: clause TransferSafe/debit violated: (sender.balance' == (sender.balance - amount))"
-                        .to_string(),
-                )
-            } else {
-                None
-            },
-        observed: Vec::new(),
+            failure: (t.scenario == "happy").then(|| "test failed".to_string()),
+            violated: (t.scenario == "happy").then(|| Violation {
+                clause_id: "TransferSafe/debit".to_string(),
+                message: "(sender.balance' == (sender.balance - amount))".to_string(),
+            }),
+            ..TestResult::default()
         })
         .collect();
 

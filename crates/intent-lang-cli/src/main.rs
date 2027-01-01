@@ -186,11 +186,12 @@ enum AcceptCommands {
         /// Output directory for generated tests and report
         #[arg(long, default_value = "intent-accept")]
         out: PathBuf,
-        /// Gate mode: strict (manual-pending and skipped fail too) or lenient
+        /// Gate mode: strict (manual-pending, skipped and unexercised fail
+        /// too) or lenient
         #[arg(long, value_enum, default_value_t = GateModeArg::Strict)]
         gate: GateModeArg,
         /// `fail`: the tests were generated before the implementation; the
-        /// gate passes when at least one ran and every one failed
+        /// gate passes when there are some and every one saw a clause violated
         #[arg(long, value_enum, default_value_t = ExpectArg::Pass)]
         expect: ExpectArg,
     },
@@ -238,8 +239,8 @@ fn schema_version(kind: &str) -> u32 {
     }
 }
 
-/// Exit code of [`fail`]. For the commands that search for a counterexample 1
-/// means that they found one, so they set 2.
+/// Exit code of [`fail`]. Commands for which 1 is a result of its own, a
+/// counterexample or a failed gate, set 2.
 static FAILURE_EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
 static FORMAT: std::sync::OnceLock<OutputFormat> = std::sync::OnceLock::new();
@@ -264,6 +265,29 @@ pub(crate) fn artifact<T: Serialize>(kind: &str, head: serde_json::Value, body: 
     serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap()
 }
 
+pub(crate) fn json_mode() -> bool {
+    matches!(FORMAT.get(), Some(OutputFormat::Json))
+}
+
+pub(crate) fn error_artifact(
+    file: &std::path::Path,
+    code: &str,
+    message: &str,
+    line: usize,
+    col: usize,
+) -> String {
+    artifact(
+        "intent.error",
+        serde_json::json!({ "file": display(file) }),
+        &serde_json::json!({
+            "diagnostics": [{
+                "level": "error", "code": code, "message": message,
+                "file": display(file), "line": line, "col": col, "notes": []
+            }]
+        }),
+    )
+}
+
 /// In JSON mode, failures are an `intent.error` artifact on stdout.
 pub(crate) fn fail(
     file: &std::path::Path,
@@ -272,20 +296,8 @@ pub(crate) fn fail(
     line: usize,
     col: usize,
 ) -> ! {
-    if matches!(FORMAT.get(), Some(OutputFormat::Json)) {
-        println!(
-            "{}",
-            artifact(
-                "intent.error",
-                serde_json::json!({ "file": display(file) }),
-                &serde_json::json!({
-                    "diagnostics": [{
-                        "level": "error", "code": code, "message": message,
-                        "file": display(file), "line": line, "col": col, "notes": []
-                    }]
-                })
-            )
-        );
+    if json_mode() {
+        println!("{}", error_artifact(file, code, &message, line, col));
     } else {
         eprintln!(
             "  {} {code}: {message}\n    --> {}:{line}:{col}",
@@ -302,7 +314,11 @@ fn main() {
 
     if matches!(
         cli.command,
-        Commands::Explore { .. } | Commands::Replay { .. }
+        Commands::Explore { .. }
+            | Commands::Replay { .. }
+            | Commands::Accept {
+                command: AcceptCommands::Run { .. }
+            }
     ) {
         FAILURE_EXIT.store(2, std::sync::atomic::Ordering::Relaxed);
     }

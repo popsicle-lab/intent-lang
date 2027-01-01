@@ -1,0 +1,24 @@
+// 失败的来源：同一条子句 Reserve/taken，测试可以因为很多原因不通过，
+// 只有“操作执行了、读回来的结果不对”说明实现违反了它。
+// 配套：seats_demo.py、go/、rust/。环境变量 SEATS_DEMO 选哪里出错。
+
+type Show {
+  open: Bool
+  free: Int
+  sold: Int
+}
+
+intent Reserve(s: Show, n: Int) {
+  modifies s.free, s.sold
+
+  require open:   s.open else reject
+  require enough: n > 0 && n <= s.free else reject
+
+  ensure taken:   s.free' == s.free - n
+  ensure counted: s.sold' == s.sold + n
+}
+
+example Reserve "订三个座位" {
+  given:  { s.open: true, s.free: 10, s.sold: 0, n: 3 }
+  expect: { s.free': 7, s.sold': 3 }
+}

@@ -22,7 +22,7 @@ use intent_lang_syntax::structure::intents_without_example;
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::{lang, CaseCx};
-use crate::binding::{Adapter, Binding, OpBinding, RejectSignal};
+use crate::binding::{Adapter, Binding, OpBinding};
 
 // ── Manifest: test ↔ clause mapping, written next to the tests ──
 
@@ -111,8 +111,13 @@ pub struct ManualItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Gap {
-    /// The implementation broke the clause.
+    /// The implementation was seen to break the clause.
     Violated,
+    /// A test that should have checked it broke: preparation, an unexpected
+    /// error of the operation, a read that failed.
+    Errored,
+    /// An external test failed without saying that it was this clause.
+    Unattributed,
     /// The operation has no `ops` entry in the binding.
     NoBinding,
     /// The binding leaves the operation to people (`[manual.X]`).
@@ -395,21 +400,18 @@ pub(crate) struct Init<'a> {
     pub value: InitValue<'a>,
 }
 
-pub(crate) enum Expect<'a> {
+pub(crate) enum Expect {
     /// The call succeeds and every check holds afterwards.
     Apply(Vec<Check>),
-    /// The call is rejected the way `signal` describes and every readable
+    /// The call is rejected as the binding describes and every readable
     /// path keeps its value.
-    Reject {
-        clause_id: String,
-        signal: &'a RejectSignal,
-    },
+    Reject { clause_id: String },
 }
 
 pub(crate) struct Case<'a> {
     pub comment: String,
     pub inits: Vec<Init<'a>>,
-    pub expect: Expect<'a>,
+    pub expect: Expect,
     pub observations: Vec<Observation>,
     /// Drop the case when an earlier one starts from the same state.
     pub only_if_new: bool,
@@ -1218,15 +1220,14 @@ fn witness_case<'a>(
                     sc.label
                 )));
             };
-            let Some(signal) = &plan.op.reject else {
+            if plan.op.reject.is_none() {
                 return Err(Untranslatable::unobservable(format!(
                     "clause has `else reject` but ops.{} declares no reject_signal",
                     plan.intent.name
                 )));
-            };
+            }
             Expect::Reject {
                 clause_id: clause_id.clone(),
-                signal,
             }
         }
     };

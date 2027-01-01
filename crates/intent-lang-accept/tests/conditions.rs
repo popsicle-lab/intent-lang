@@ -9,7 +9,7 @@ use intent_lang_accept::codegen::{generate, Gap, GenOutput, GenRequest};
 use intent_lang_accept::coverage::{CoverageFormat, CoverageResult, ExternalCoverage};
 use intent_lang_accept::report::{
     build_report, AcceptanceReport, BindingRun, BranchStatus, ClauseResult, ClauseStatus, Expect,
-    GateMode, Observed, Outcome, TestResult, Verdict,
+    GateMode, Observed, Origin, Outcome, Stage, TestResult, Verdict, Violation,
 };
 
 const BINDING: &str = r#"
@@ -49,8 +49,8 @@ fn generated(clauses: &str) -> GenOutput {
     .unwrap()
 }
 
-/// The report when every generated test passes except those `fails` gives a
-/// message for.
+/// The report when every generated test passes except those `fails` names a
+/// violated clause for.
 fn report(
     gen: &GenOutput,
     external: &[ExternalCoverage],
@@ -64,7 +64,12 @@ fn report(
         .map(|t| TestResult {
             name: t.name.clone(),
             failure: fails(&t.name),
-            observed: Vec::new(),
+            stage: Some(Stage::Check),
+            violated: fails(&t.name).map(|clause_id| Violation {
+                clause_id,
+                message: "x".to_string(),
+            }),
+            ..TestResult::default()
         })
         .collect();
     let runs = [BindingRun {
@@ -177,7 +182,7 @@ fn a_condition_on_the_state_afterwards_is_judged_by_what_the_run_recorded() {
          \x20 require ok: b.size < 100",
     );
     assert!(
-        gen.test_code.contains("intent_observe("),
+        gen.test_code.contains("intent_record(\"held\""),
         "{}",
         gen.test_code
     );
@@ -188,7 +193,6 @@ fn a_condition_on_the_state_afterwards_is_judged_by_what_the_run_recorded() {
             .iter()
             .map(|t| TestResult {
                 name: t.name.clone(),
-                failure: None,
                 observed: held
                     .map(|held| Observed {
                         clause_id: "Reclaim/small".to_string(),
@@ -197,6 +201,7 @@ fn a_condition_on_the_state_afterwards_is_judged_by_what_the_run_recorded() {
                     })
                     .into_iter()
                     .collect(),
+                ..TestResult::default()
             })
             .collect();
         let runs = [BindingRun {
@@ -266,7 +271,7 @@ fn every_clause_without_a_verdict_has_a_gap() {
 
     let gen = generated("  ensure done: b.deleted' == true");
     let r = report(&gen, &[], GateMode::Strict, &|_| {
-        Some("clause Reclaim/done violated: x".to_string())
+        Some("Reclaim/done".to_string())
     });
     assert_eq!(clause(&r, "Reclaim/done").gap, Some(Gap::Violated));
     let runs = [BindingRun {
@@ -370,6 +375,9 @@ fn hand_written_tests_can_cover_an_unexercised_clause() {
             clause: "Reclaim/huge".to_string(),
             test: "test_huge".to_string(),
             outcome: Outcome::Passed,
+            origin: Origin::Unknown,
+            stage: None,
+            blocked: false,
         }],
         untagged: 0,
     };
@@ -395,7 +403,7 @@ fn a_clause_whose_exercising_scenarios_failed_earlier_is_blocked() {
         exercising
             .iter()
             .any(|t| t == test)
-            .then(|| "clause Reclaim/sized violated: …".to_string())
+            .then(|| "Reclaim/sized".to_string())
     });
     assert_eq!(clause(&r, "Reclaim/sized").status, ClauseStatus::Failed);
     let kept = clause(&r, "Reclaim/kept");
@@ -414,7 +422,7 @@ fn an_unprimed_invariant_is_checked_after_the_operation() {
     let line = gen
         .test_code
         .lines()
-        .find(|l| l.contains("clause Reclaim/sized violated"))
+        .find(|l| l.contains("\"Reclaim/sized\"") && l.contains("assert"))
         .unwrap();
     assert!(line.contains(r#"post["b.deleted"]"#), "{line}");
     assert!(!line.contains("pre["), "{line}");

@@ -3,8 +3,8 @@
   "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.5.0",
-    "commit": "4442fa2"
+    "version": "0.6.0",
+    "commit": "9bc644b"
   },
   "file": "examples/acceptance/retention/retention.intent",
   "sources": [
@@ -23,6 +23,7 @@
       "id": "Reclaim/due",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 2,
       "exercised": 1,
       "condition": {
@@ -39,6 +40,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 2,
           "exercised": 1
         }
@@ -48,6 +50,7 @@
       "id": "Reclaim/example[0]",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 1,
       "exercised": 1,
       "sources": [
@@ -55,6 +58,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 1,
           "exercised": 1
         }
@@ -66,6 +70,13 @@
       "detail": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
       "scenario": "exercises Reclaim/failed_kept",
       "gap": "violated",
+      "failure": {
+        "origin": "violation",
+        "stage": "check",
+        "test": "test_Reclaim__exercises_Reclaim_failed_kept",
+        "message": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
+        "location": null
+      },
       "scenarios": 3,
       "exercised": 1,
       "condition": {
@@ -82,6 +93,13 @@
           "source": "python",
           "status": "failed",
           "gap": "violated",
+          "failure": {
+            "origin": "violation",
+            "stage": "check",
+            "test": "test_Reclaim__exercises_Reclaim_failed_kept",
+            "message": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
+            "location": null
+          },
           "scenarios": 3,
           "exercised": 1,
           "detail": "clause Reclaim/failed_kept violated: (b.failed ==> (b.deleted' == false))",
@@ -93,6 +111,7 @@
       "id": "Reclaim/frame",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 2,
       "exercised": 2,
       "sources": [
@@ -100,6 +119,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 2,
           "exercised": 2
         }
@@ -111,6 +131,13 @@
       "detail": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
       "scenario": "exercises Reclaim/kept case 2",
       "gap": "violated",
+      "failure": {
+        "origin": "violation",
+        "stage": "check",
+        "test": "test_Reclaim__exercises_Reclaim_kept_case_2",
+        "message": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
+        "location": null
+      },
       "scenarios": 3,
       "exercised": 2,
       "condition": {
@@ -132,6 +159,13 @@
           "source": "python",
           "status": "failed",
           "gap": "violated",
+          "failure": {
+            "origin": "violation",
+            "stage": "check",
+            "test": "test_Reclaim__exercises_Reclaim_kept_case_2",
+            "message": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
+            "location": null
+          },
           "scenarios": 3,
           "exercised": 2,
           "detail": "clause Reclaim/kept violated: ((((b.expired == false) || b.pinned)) ==> (b.deleted' == false))",
@@ -143,6 +177,7 @@
       "id": "Reclaim/only_expired",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 2,
       "exercised": 1,
       "condition": {
@@ -159,6 +194,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 2,
           "exercised": 1
         }
@@ -187,6 +223,7 @@
     "skipped": 0,
     "manual_pending": 0,
     "tests_run": 4,
+    "tests_errored": 0,
     "conditions": {
       "clauses": 4,
       "clauses_unexercised": 0,

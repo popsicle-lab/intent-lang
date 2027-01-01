@@ -203,6 +203,16 @@ fn a_replay_that_cannot_be_judged_says_so() {
     assert!(r["reason"].as_str().unwrap().contains("step 2"), "{r}");
     std::fs::write(path("orders.intent.bind.toml"), &binding).unwrap();
 
+    // Nothing of the implementation ran yet.
+    let unprepared = binding.replace("orders_demo.Order(", "orders_demo.Ordre(");
+    assert_ne!(unprepared, binding);
+    std::fs::write(path("orders.intent.bind.toml"), unprepared).unwrap();
+    let (code, r) = replay(None);
+    assert_eq!((code, &r["verdict"]), (Some(2), &"error".into()), "{r}");
+    let reason = r["reason"].as_str().unwrap();
+    assert!(reason.contains("could not be set up"), "{r}");
+    std::fs::write(path("orders.intent.bind.toml"), &binding).unwrap();
+
     // The connection breaks along the way; only the implementation can do that.
     let config = std::fs::read_to_string(path("orders.intent.explore.toml")).unwrap();
     let config = config.replace("duplicates = 1", "disconnects = 1");

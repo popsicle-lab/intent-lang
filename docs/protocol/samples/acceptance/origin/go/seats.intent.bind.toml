@@ -1,0 +1,27 @@
+# go-test binding of ../seats.intent.
+
+[meta]
+intent_file = "../seats.intent"
+adapter = "go-test"
+target = "."
+name = "go"
+
+[fixture]
+setup = "OpenDesk()"
+teardown = "{world}.Close()"
+
+[types.Show]
+construct = "{world}.Show(map[string]any{\"open\": {open}, \"free\": {free}, \"sold\": {sold}})"
+
+[state."Show.open"]
+read = "{world}.Read({self}, \"open\").(bool)"
+
+[state."Show.free"]
+read = "{world}.Read({self}, \"free\").(int)"
+
+[state."Show.sold"]
+read = "{world}.Read({self}, \"sold\").(int)"
+
+[ops.Reserve]
+call = "{world}.Reserve({s}, {n})"
+reject_signal = "errors_is:ErrRefused"

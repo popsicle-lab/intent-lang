@@ -1,0 +1,26 @@
+[meta]
+intent_file = "seats.intent"
+adapter = "python-pytest"
+target = "seats_demo"
+name = "python"
+
+[fixture]
+setup = "seats_demo.Desk()"
+teardown = "{world}.close()"
+
+[types.Show]
+construct = "{world}.show(open={open}, free={free}, sold={sold})"
+
+[state."Show.open"]
+read = "{world}.read({self}, 'open')"
+
+[state."Show.free"]
+read = "{world}.read({self}, 'free')"
+
+[state."Show.sold"]
+read = "{world}.read({self}, 'sold')"
+
+[ops.Reserve]
+call = "{world}.reserve({s}, {n})"
+reject_signal = "raises"
+error_type = "seats_demo.Refused"

@@ -1,0 +1,27 @@
+# rust-cargo binding of ../seats.intent.
+
+[meta]
+intent_file = "../seats.intent"
+adapter = "rust-cargo"
+target = "."
+name = "rust"
+
+[fixture]
+setup = "seats_demo::Desk::open()"
+teardown = "{world}.close()"
+
+[types.Show]
+construct = "{world}.show(Some({open}), Some({free}), Some({sold}))"
+
+[state."Show.open"]
+read = "{world}.read(&{self}).open"
+
+[state."Show.free"]
+read = "{world}.read(&{self}).free"
+
+[state."Show.sold"]
+read = "{world}.read(&{self}).sold"
+
+[ops.Reserve]
+call = "{world}.reserve(&mut {s}, {n})"
+reject_signal = "err:seats_demo::Error::Refused"

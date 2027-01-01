@@ -3,8 +3,8 @@
   "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.5.0",
-    "commit": "4442fa2"
+    "version": "0.6.0",
+    "commit": "9bc644b"
   },
   "file": "docs/protocol/samples/acceptance/manual/orders.intent",
   "sources": [
@@ -23,6 +23,7 @@
       "id": "Cancel/frame",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 2,
       "exercised": 2,
       "sources": [
@@ -30,6 +31,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 2,
           "exercised": 2
         }
@@ -40,6 +42,7 @@
       "status": "manual-pending",
       "reason": "state `o.cancelled` not observable in binding",
       "gap": "not-observable",
+      "failure": null,
       "scenarios": 0,
       "exercised": 0,
       "sources": [
@@ -47,6 +50,7 @@
           "source": "python",
           "status": "manual-pending",
           "gap": "not-observable",
+          "failure": null,
           "scenarios": 0,
           "exercised": 0,
           "reason": "state `o.cancelled` not observable in binding"
@@ -63,6 +67,7 @@
     "skipped": 0,
     "manual_pending": 1,
     "tests_run": 2,
+    "tests_errored": 0,
     "conditions": {
       "clauses": 0,
       "clauses_unexercised": 0,

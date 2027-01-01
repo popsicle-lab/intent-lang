@@ -3,8 +3,8 @@
   "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.5.0",
-    "commit": "4442fa2"
+    "version": "0.6.0",
+    "commit": "9bc644b"
   },
   "file": "docs/protocol/samples/acceptance/conditions/orders.intent",
   "sources": [
@@ -23,6 +23,7 @@
       "id": "Cancel/afterwards",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 3,
       "condition": {
@@ -39,6 +40,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 3
         }
@@ -49,6 +51,7 @@
       "status": "unexercised",
       "reason": "the clauses ask for incompatible outcomes whenever the condition holds",
       "gap": "condition-contradictory",
+      "failure": null,
       "scenarios": 4,
       "exercised": 0,
       "condition": {
@@ -66,6 +69,7 @@
           "source": "python",
           "status": "unexercised",
           "gap": "condition-contradictory",
+          "failure": null,
           "scenarios": 4,
           "exercised": 0,
           "reason": "the clauses ask for incompatible outcomes whenever the condition holds"
@@ -76,6 +80,7 @@
       "id": "Cancel/frame",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 4,
       "sources": [
@@ -83,6 +88,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 4
         }
@@ -93,6 +99,7 @@
       "status": "unexercised",
       "reason": "the condition can never hold when every require holds",
       "gap": "condition-unreachable",
+      "failure": null,
       "scenarios": 4,
       "exercised": 0,
       "condition": {
@@ -110,6 +117,7 @@
           "source": "python",
           "status": "unexercised",
           "gap": "condition-unreachable",
+          "failure": null,
           "scenarios": 4,
           "exercised": 0,
           "reason": "the condition can never hold when every require holds"
@@ -120,6 +128,7 @@
       "id": "Cancel/kept",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -136,6 +145,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -145,6 +155,7 @@
       "id": "Cancel/one_branch",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 1,
       "condition": {
@@ -167,6 +178,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 1
         }
@@ -176,6 +188,7 @@
       "id": "Cancel/unshipped",
       "status": "passed",
       "gap": null,
+      "failure": null,
       "scenarios": 4,
       "exercised": 3,
       "condition": {
@@ -197,6 +210,7 @@
           "source": "python",
           "status": "passed",
           "gap": null,
+          "failure": null,
           "scenarios": 4,
           "exercised": 3
         }
@@ -212,6 +226,7 @@
     "skipped": 0,
     "manual_pending": 0,
     "tests_run": 4,
+    "tests_errored": 0,
     "conditions": {
       "clauses": 6,
       "clauses_unexercised": 2,
