@@ -85,6 +85,22 @@ of an `||`). The defect deletes pinned and failed backups too, so
 no scenario is `unexercised` and fails the strict gate: add an `example` in
 which it holds, or fix the requirement if the report says it never can.
 
+## A failed test is not always a broken rule
+
+A test can fail because its data was not built, the operation crashed, or the
+state could not be read. None of these shows wrong behavior. The report marks a
+clause `failed` only when a violation was observed; otherwise it is `blocked`,
+and `failure.stage` says where the test broke. The
+[samples](../../docs/protocol/samples/README.md) have one clause under every
+kind of failure, in all three languages:
+
+```sh
+cd docs/protocol/samples/acceptance/origin          # from the repository root
+SEATS_DEMO=wrong intent accept run seats.intent       # one seat too many: violated
+SEATS_DEMO=construct intent accept run seats.intent   # a field is missing: no verdict
+SEATS_DEMO=noop intent accept run seats.intent --expect fail   # red step, stub does nothing
+```
+
 ## Run all three together
 
 With all three toolchains installed, repeat `--binding` to combine results in a

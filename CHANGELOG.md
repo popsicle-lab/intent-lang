@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Acceptance reports stay at `schema_version` 2, but a clause is `failed` only when the implementation
+was seen to break it. `--expect fail` no longer accepts tests that fail for another reason: a stub has
+to do nothing, not panic.
+
+### Added
+
+- `failure` in every clause and source of `intent.acceptance_report`: `origin` (`violation`, `error`,
+  `unknown`), the `stage` the test was in, test, message and location. Reports without it, from 0.6.0
+  and earlier, do not say where their failures come from.
+- Gaps `errored` and `unattributed`; `summary.tests_errored` and `gate.errored_tests`.
+- External coverage says whether a failure is a violation: JUnit property `intent.violated`, or
+  `origin` and `stage` in `intent.external_coverage`. Without it the clause is `unattributed`, not
+  violated.
+- `accept run` and `accept gen` print an `intent.error` in JSON mode when there is no result.
+- `docs/protocol/samples/acceptance/origin`: one clause under every kind of failure, in Python, Go and
+  Rust.
+
+### Changed
+
+- `--expect fail` passes when every generated test saw a clause violated. Before, a test whose set-up
+  crashed counted as red.
+- A test that broke leaves its clauses `blocked` even if other scenarios or bindings pass, and fails
+  the gate in both modes.
+- An operation that rejects a valid input is judged on the state it leaves; an error that is not the
+  declared rejection is no violation, in all three adapters.
+- `accept run` exits 2, not 1, when the requirements cannot be loaded.
+
+### Fixed
+
+- A missing field in the set-up, a crash of the operation or a failed read was reported as every
+  clause being `violated`. Attribution follows what the test recorded, not the text of the message.
+- A panic in one generated Go test no longer keeps the others from running.
+- `accept run` removes the report of an earlier run first, so a run that stops halfway leaves none.
+- `intent replay` says when the set-up failed instead of blaming step 1.
+
 ## [0.6.0] - 2026-12-31
 
 Breaking: `intent.acceptance_report`, `intent.diff` and `intent.impact` are at `schema_version` 2.

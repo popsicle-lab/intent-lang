@@ -53,10 +53,12 @@
 先看 `gate.verdict`，再看每条子句的 `status`：
 
 - `passed`：检查过并且成立。带条件的子句还要看 `condition.branches[]`，没有行使过的成立方式不算验证过；
-- `failed`：实现违反了它；
+- `failed`：看到实现违反了它，`failure.origin` 为 `violation`；
 - `unexercised`：条件从没成立过，什么也没检查到。原因在 `reason`：缺例子，或需求让条件不可能成立（`unreachable`）、自相矛盾（`contradictory`）；
 - `manual-pending`：机器检查不了，要人来确认；
-- `blocked`、`skipped`：这次没有得到结论。
+- `blocked`、`skipped`：这次没有得到结论。`blocked` 且 `failure` 非空，是测试自己出了错，`failure.stage` 说明错在哪一步。
+
+要把“先红后绿”当证据，红灯只认 `failure.origin` 为 `violation` 的目标子句，见 [artifacts.md](../artifacts.md)。`acceptance/origin-*` 是同一条子句在各种失败下的样子，输入在 `acceptance/origin/`，那里也有 Go 与 Rust 的绑定，三者结论相同。
 
 `exercised` 为 `null`、分支为 `undetermined`，或 `gap` 为 `condition-unknown`，都是“不知道”，不能当作已验证，也不能当作不可能。
 
