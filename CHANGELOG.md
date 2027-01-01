@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Acceptance reports stay at `schema_version` 2, but a clause is `failed` only when the implementation
-was seen to break it. `--expect fail` no longer accepts tests that fail for another reason: a stub has
-to do nothing, not panic.
+## [0.7.0] - 2027-01-01
+
+Breaking: `--expect fail` no longer accepts tests that fail for another reason than a violated clause,
+so a stub has to do nothing, not panic. A clause is `failed` only when the implementation was seen to
+break it. Acceptance reports stay at `schema_version` 2; public structs of `intent-lang-accept` have
+new fields.
 
 Upgrading: a red step proven with 0.6.0 or earlier does not show why its tests failed; run it again.
 Readers of the report take `failed` for a violation only with `failure.origin: violation`, and can be
