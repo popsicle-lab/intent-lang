@@ -1322,8 +1322,8 @@
   "schema_version": 2,
   "tool": {
     "name": "intent",
-    "version": "0.6.0",
-    "commit": "36373b4"
+    "version": "0.7.0",
+    "commit": "658bce1"
   },
   "file": "examples/acceptance/retention/retention.intent",
   "sources": [
